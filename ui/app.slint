@@ -1,0 +1,603 @@
+import { ListView, ScrollView } from "std-widgets.slint";
+
+export struct ListItem { title: string, sub: string, cover: string, removable: bool }
+export struct TrackItem { id: string, title: string, artist: string, time: string }
+
+export global Media {
+    in property <int> rev;                                  // tăng khi có ảnh mới tải xong
+    pure callback art(string, int, int) -> image;           // (id video, cạnh tính bằng px logic, rev)
+    pure callback tint(string, int) -> color;               // màu chủ đạo của ảnh bìa
+}
+
+global C {
+    out property <color> bg: #0d0b0c;
+    out property <color> panel: #181416;
+    out property <color> raised: #262023;
+    out property <color> hover: #31292d;
+    out property <color> text: #f8f1ec;
+    out property <color> muted: #a3979a;
+    out property <color> rust: #ff9a5c;
+    out property <color> deep: #2b1006;
+}
+
+component Art inherits Rectangle {
+    in property <string> cover;
+    in property <int> size: 48;
+    width: size * 1px; height: size * 1px;
+    border-radius: size > 100 ? 10px : 6px;
+    background: @linear-gradient(135deg, #3b3034 0%, #1f191c 100%);
+    Text { text: "\u{e8d6}"; font-family: "Segoe Fluent Icons"; font-size: root.size * 0.36px; color: #6d5d62; }
+    if root.cover != "": Image { width: 100%; height: 100%; source: Media.art(root.cover, root.size, Media.rev); }
+}
+
+component Icon inherits Rectangle {
+    in property <string> glyph;
+    in property <length> size: 16px;
+    in property <bool> on;
+    in property <string> label;
+    callback clicked;
+    out property <bool> hover: ta.has-hover;
+    width: 36px; height: 36px; border-radius: 18px;
+    background: ta.pressed ? #ffffff2c : ta.has-hover ? #ffffff18 : #ffffff00;
+    animate background { duration: 150ms; easing: ease-out; }
+    accessible-role: button; accessible-label: label;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        text: glyph; font-family: "Segoe Fluent Icons"; font-size: size * (ta.pressed ? 0.85 : 1); color: on ? C.rust : ta.has-hover ? C.text : #d8ccc8;
+        animate font-size { duration: 110ms; easing: ease-out; }
+        animate color { duration: 150ms; }
+    }
+    if on: Rectangle { y: 30px; width: 4px; height: 4px; border-radius: 2px; background: C.rust; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component PlayButton inherits Rectangle {
+    in property <bool> playing;
+    in property <length> d: 44px;
+    callback clicked;
+    out property <bool> hover: ta.has-hover;
+    width: d; height: d;
+    Rectangle {
+        property <float> k: ta.pressed ? 0.9 : ta.has-hover ? 1 : 0.95;
+        animate k { duration: 130ms; easing: ease-out; }
+        width: root.d * k; height: self.width; border-radius: self.width / 2;
+        background: ta.pressed ? #e07c3f : ta.has-hover ? #ffb98c : C.rust;
+        animate background { duration: 150ms; }
+    }
+    accessible-role: button; accessible-label: "Phát / Dừng";
+    accessible-action-default => { root.clicked(); }
+    Text { text: playing ? "\u{f8ae}" : "\u{f5b0}"; font-family: "Segoe Fluent Icons"; font-size: d * 0.42; color: C.deep; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Bars inherits Rectangle {
+    in property <bool> run;
+    property <int> k;
+    width: 18px; height: 16px;
+    Timer { interval: 260ms; running: root.run; triggered => { root.k = mod(root.k + 1, 12); } }
+    for i in 3: Rectangle {
+        x: i * 6px; width: 4px; border-radius: 1px; background: C.rust;
+        height: root.run ? 4px + 12px * abs(sin((root.k * 67 + i * 80) * 1deg)) : 4px;
+        y: parent.height - self.height;
+    }
+}
+
+component Heading inherits Text { color: C.text; font-size: 21px; font-weight: 700; }
+
+component Card inherits Rectangle {
+    in property <string> cover; in property <string> title;
+    in property <string> sub;
+    callback clicked; callback hovered;
+    changed hot => { if self.hot { root.hovered(); } }
+    width: 164px; height: 222px; border-radius: 10px;
+    property <bool> hot: ta.has-hover || pb.hover;
+    background: hot ? C.raised : C.panel;
+    animate background { duration: 180ms; easing: ease-out; }
+    accessible-role: button; accessible-label: title;
+    accessible-action-default => { root.clicked(); }
+    Art { x: 12px; y: 12px; size: 140; cover: root.cover; }
+    Text { x: 12px; y: 162px; width: 140px; text: title; color: C.text; font-weight: 600; overflow: elide; }
+    Text { x: 12px; y: 184px; width: 140px; text: sub; color: C.muted; font-size: 12px; overflow: elide; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    pb := PlayButton {
+        x: 104px; y: root.hot ? 104px : 114px; d: 40px; opacity: root.hot ? 1 : 0; clicked => { root.clicked(); }
+        animate y, opacity { duration: 180ms; easing: ease-out; }
+    }
+}
+
+component NavRow inherits Rectangle {
+    in property <string> glyph; in property <string> text; in property <bool> on;
+    callback clicked;
+    height: 40px; border-radius: 8px;
+    background: on ? C.raised : ta.has-hover ? #ffffff0c : #ffffff00;
+    animate background { duration: 160ms; easing: ease-out; }
+    accessible-role: button; accessible-label: text;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: 12px; spacing: 14px;
+        Text { text: glyph; font-family: "Segoe Fluent Icons"; font-size: 17px; color: on ? C.rust : C.muted; vertical-alignment: center; }
+        Text { text: root.text; color: on ? C.text : C.muted; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component App inherits Window {
+    title: "UTube Rust";
+    icon: root.logo-big;
+    preferred-width: 1200px; preferred-height: 740px;
+    min-width: 760px; min-height: 480px;
+    background: C.bg;
+    default-font-family: "Segoe UI";
+    default-font-size: 14px;
+
+    in property <image> logo;
+    in property <image> logo-big;
+    in property <[ListItem]> lists;         // playlist
+    in property <[TrackItem]> tracks;       // trang đang xem
+    in property <[TrackItem]> home-tracks;  // nghe nhiều
+    in property <[TrackItem]> up-next;
+    in property <int> selected: -3;         // -3 trang chủ, -2 nghe nhiều, -1 tìm kiếm, từ 0: playlist
+    in property <int> current: -1;
+    in property <string> greeting;
+    in property <string> kind;
+    in property <string> heading;
+    in property <string> summary;
+    in property <string> cover;
+    in property <string> status;
+    in-out property <bool> can-undo;
+    in property <string> empty-text;
+    in property <string> now-id;
+    in property <string> now-title;
+    in property <string> now-artist;
+    in property <string> now-pos;
+    in property <string> now-len;
+    in property <float> progress;
+    in property <bool> playing;
+    in property <bool> shuffle;
+    in-out property <float> volume: 70;
+
+    callback submit(string);
+    callback pick(int);
+    callback remove-list(int);
+    callback remove-track(int, string);
+    callback remove-current;
+    callback undo;
+    callback play-track(int);
+    callback play-home(int);
+    callback play-all;
+    callback play-queue(int);
+    callback toggle; callback next; callback prev;
+    callback toggle-shuffle; callback sync-all;
+    callback volume-changed(float);
+    // Đổi trang: hiện dần và trượt nhẹ lên
+    property <float> enter: 1;
+    property <bool> entering;
+    animate enter { duration: root.entering ? 0ms : 240ms; easing: ease-out; }
+    public function enter-page() { root.entering = true; root.enter = 0; }
+    Timer { interval: 16ms; running: root.entering; triggered => { root.entering = false; root.enter = 1; } }
+
+    callback hint(string); // chuột đang ở trên bài này
+    callback seek(float);
+    callback scrub(float);
+    in property <string> scrub-text;
+    in-out property <bool> repaint;
+    callback watch;
+    callback toggle-full;
+    callback nudge(float);
+    callback retry-setup;
+    in property <bool> watching;
+    in property <bool> full;
+    in property <string> video-note;
+    in property <string> setup;
+    in property <bool> setup-failed;
+    out property <length> stage-x: theater.x + stage.x;
+    out property <length> stage-y: theater.y + stage.y;
+    out property <length> stage-w: stage.width;
+    out property <length> stage-h: stage.height;
+    in property <int> mix;
+    callback cycle-mix;
+
+    property <color> hero: Media.tint(root.cover, Media.rev);
+    property <color> glow: Media.tint(root.now-id, Media.rev);
+    animate hero, glow { duration: 500ms; easing: ease-out; }
+
+    VerticalLayout {
+        x: 0; y: 0; width: root.width; height: root.height;
+        padding: 8px; spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            // ======== Thanh bên ========
+            Rectangle {
+                width: 264px; background: C.panel; border-radius: 12px;
+                VerticalLayout {
+                    padding: 12px; spacing: 4px;
+                    HorizontalLayout {
+                        height: 44px; padding-left: 12px; spacing: 10px;
+                        VerticalLayout { alignment: center; Image { source: root.logo; width: 30px; height: 30px; } }
+                        Text { text: "UTube Rust"; font-size: 19px; font-weight: 800; color: C.text; vertical-alignment: center; horizontal-stretch: 1; }
+                    }
+                    NavRow { glyph: "\u{e80f}"; text: "Trang chủ"; on: root.selected == -3; clicked => { root.pick(-3); } }
+                    NavRow { glyph: "\u{e735}"; text: "Nghe nhiều"; on: root.selected == -2; clicked => { root.pick(-2); } }
+                    Rectangle { height: 1px; background: C.raised; }
+                    HorizontalLayout {
+                        height: 42px; padding-left: 12px;
+                        Text { text: "Thư viện"; font-weight: 700; color: C.text; vertical-alignment: center; horizontal-stretch: 1; }
+                        VerticalLayout { alignment: center; Icon { glyph: "\u{e895}"; size: 14px; label: "Đồng bộ tất cả"; clicked => { root.sync-all(); } } }
+                    }
+                    if root.lists.length == 0: Text {
+                        text: "Dán link playlist hoặc kênh YouTube vào ô phía trên để thêm vào đây.";
+                        color: C.muted; wrap: word-wrap; font-size: 13px;
+                    }
+                    ListView {
+                        vertical-stretch: 1;
+                        for it[i] in root.lists: Rectangle {
+                            height: 60px; border-radius: 8px;
+                            background: i == root.selected ? C.raised : lt.has-hover ? #ffffff0c : #ffffff00;
+                            animate background { duration: 160ms; easing: ease-out; }
+                            accessible-role: button; accessible-label: it.title;
+                            accessible-action-default => { root.pick(i); }
+                            lt := TouchArea { mouse-cursor: pointer; clicked => { root.pick(i); } }
+                            HorizontalLayout {
+                                padding: 8px; spacing: 10px;
+                                Art { size: 44; cover: it.cover; }
+                                VerticalLayout {
+                                    alignment: center; horizontal-stretch: 1;
+                                    Text { text: it.title; color: i == root.selected ? C.rust : C.text; font-weight: 600; overflow: elide; }
+                                    Text { text: it.sub; color: C.muted; font-size: 12px; overflow: elide; }
+                                }
+                                if it.removable && i == root.selected: VerticalLayout {
+                                    alignment: center;
+                                    Icon { glyph: "\u{e74d}"; size: 13px; label: "Bỏ khỏi thư viện"; clicked => { root.remove-list(i); } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // ======== Giữa ========
+            Rectangle {
+                background: C.panel; border-radius: 12px; horizontal-stretch: 1;
+                Rectangle {
+                    y: 0; height: min(320px, parent.height); border-radius: 12px;
+                    background: @linear-gradient(180deg, root.selected == -3 ? root.glow : root.hero 0%, C.panel 100%);
+                }
+                VerticalLayout {
+                    // ---- Ô tìm kiếm ----
+                    HorizontalLayout {
+                        padding: 16px; padding-bottom: 8px; spacing: 14px;
+                        Rectangle {
+                            height: 42px; max-width: 480px; border-radius: 21px; horizontal-stretch: 3;
+                            background: #0d0b0cc0;
+                            border-width: input.has-focus ? 2px : 1px;
+                            border-color: input.has-focus ? C.rust : #ffffff20;
+                            HorizontalLayout {
+                                padding-left: 16px; padding-right: 4px; spacing: 10px;
+                                Text { text: "\u{e721}"; font-family: "Segoe Fluent Icons"; color: C.muted; vertical-alignment: center; }
+                                Rectangle {
+                                    horizontal-stretch: 1; clip: true;
+                                    if input.text == "": Text { x: 0; width: 100%; height: 100%; text: "Tìm nhạc, video, hoặc dán link YouTube"; color: C.muted; vertical-alignment: center; overflow: elide; }
+                                    input := TextInput {
+                                        width: 100%; height: 100%; vertical-alignment: center; single-line: true; color: C.text;
+                                        selection-background-color: C.rust; selection-foreground-color: C.deep;
+                                        accessible-role: text-input; accessible-label: "Tìm hoặc dán link";
+                                        accepted => { root.submit(self.text); self.text = ""; }
+                                    }
+                                }
+                                VerticalLayout { alignment: center; Icon {
+                                    glyph: "\u{e77f}"; size: 15px; label: "Dán link và mở";
+                                    clicked => { input.text = ""; input.paste(); root.submit(input.text); input.text = ""; }
+                                } }
+                            }
+                        }
+                        Text { text: root.status; color: C.text; font-size: 12px; vertical-alignment: center; overflow: elide; horizontal-stretch: root.can-undo ? 1 : 2; }
+                        if root.can-undo: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 84px; height: 30px; border-radius: 15px; background: ut.pressed ? #ffffff50 : ut.has-hover ? #ffffff38 : #ffffff20;
+                                animate background { duration: 150ms; }
+                                accessible-role: button; accessible-label: "Hoàn tác"; accessible-action-default => { root.undo(); }
+                                Text { text: "Hoàn tác"; color: C.rust; font-size: 12px; font-weight: 600; }
+                                ut := TouchArea { mouse-cursor: pointer; clicked => { root.undo(); } }
+                            }
+                        }
+                    }
+                    page := Rectangle {
+                    vertical-stretch: 1; opacity: root.enter; clip: true;
+                    // ---- Trang chủ ----
+                    if root.selected == -3: ScrollView {
+                        y: (1 - root.enter) * 18px; width: 100%; height: 100%;
+                        content-width: self.visible-width;
+                        content-height: home.preferred-height;
+                        home := VerticalLayout {
+                            property <int> cols: max(1, floor((root.width - 264px - (root.width > 1040px && root.now-id != "" ? 296px : 0px) - 72px) / 176px));
+                            padding-left: 20px; padding-right: 20px; padding-top: 12px; padding-bottom: 20px; spacing: 16px;
+                            alignment: start;
+                            Text { text: root.greeting; font-size: 32px; font-weight: 800; color: C.text; }
+                            if root.home-tracks.length > 0: Heading { text: "Nghe lại"; }
+                            if root.home-tracks.length > 0: Rectangle {
+                                height: 222px;
+                                for t[i] in root.home-tracks: Card {
+                                    visible: i < home.cols; x: i * 176px; y: 0;
+                                    cover: i < home.cols ? t.id : ""; title: t.title; sub: t.artist; hovered => { root.hint(t.id); }
+                                    clicked => { root.play-home(i); }
+                                }
+                            }
+                            if root.lists.length > 0: Heading { text: "Thư viện của bạn"; }
+                            if root.lists.length > 0: Rectangle {
+                                height: ceil(min(root.lists.length, 12) / home.cols) * 234px;
+                                for l[i] in root.lists: Card {
+                                    visible: i < 12; x: mod(i, home.cols) * 176px; y: floor(i / home.cols) * 234px;
+                                    cover: i < 12 ? l.cover : ""; title: l.title; sub: l.sub;
+                                    clicked => { root.pick(i); }
+                                }
+                            }
+                            Heading { text: "Khám phá"; }
+                            Rectangle {
+                                property <int> n: max(1, floor(home.cols * 176 / 210));
+                                height: ceil(6 / n) * 92px;
+                                for g[i] in [
+                                    { name: "Nhạc trẻ Việt", q: "nhạc trẻ việt hay nhất", a: #d9466f, b: #7a2350 },
+                                    { name: "Lofi thư giãn", q: "lofi chill mix", a: #4c6fd8, b: #263a86 },
+                                    { name: "Rap Việt", q: "rap việt hay nhất", a: #d67a2c, b: #7c3a16 },
+                                    { name: "EDM chơi game", q: "gaming music mix edm", a: #14997f, b: #0b4d4d },
+                                    { name: "Podcast Việt", q: "podcast tiếng việt", a: #8a4fd0, b: #44267a },
+                                    { name: "Acoustic", q: "acoustic cover nhẹ nhàng", a: #4f8f3d, b: #26501f },
+                                ]: Rectangle {
+                                    x: mod(i, n) * (parent.width + 12px) / n; y: floor(i / n) * 92px;
+                                    width: (parent.width + 12px) / n - 12px; height: 80px; border-radius: 10px;
+                                    property <color> top: gt.pressed ? g.a.darker(10%) : gt.has-hover ? g.a.brighter(20%) : g.a;
+                                    animate top { duration: 180ms; }
+                                    background: @linear-gradient(120deg, top 0%, g.b 100%);
+                                    accessible-role: button; accessible-label: g.name;
+                                    accessible-action-default => { root.submit(g.q); }
+                                    Text { x: 16px; y: 14px; text: g.name; color: white; font-size: 17px; font-weight: 700; }
+                                    Text { x: parent.width - 48px; y: 36px; text: "\u{e8d6}"; font-family: "Segoe Fluent Icons"; font-size: 32px; color: #ffffff50; }
+                                    gt := TouchArea { mouse-cursor: pointer; clicked => { root.submit(g.q); } }
+                                }
+                            }
+                        }
+                    }
+                    // ---- Trang playlist / tìm kiếm ----
+                    if root.selected != -3: VerticalLayout {
+                        y: (1 - root.enter) * 18px; width: 100%; height: 100%;
+                        HorizontalLayout {
+                            height: 178px; padding-left: 20px; padding-right: 20px; padding-top: 6px; padding-bottom: 12px; spacing: 20px;
+                            Art { size: 160; cover: root.cover; }
+                            VerticalLayout {
+                                alignment: end; spacing: 6px; horizontal-stretch: 1;
+                                Text { text: root.kind; color: C.text; font-size: 12px; font-weight: 600; }
+                                Text { text: root.heading; color: C.text; font-size: 32px; font-weight: 800; overflow: elide; }
+                                Text { text: root.summary; color: #d8ccc8; font-size: 13px; overflow: elide; }
+                                HorizontalLayout {
+                                    spacing: 10px; alignment: start;
+                                    PlayButton { clicked => { root.play-all(); } }
+                                    VerticalLayout { alignment: center; Icon { glyph: "\u{e8b1}"; size: 18px; on: root.shuffle; label: "Trộn bài"; clicked => { root.toggle-shuffle(); } } }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            vertical-stretch: 1;
+                            if root.tracks.length == 0: Text { text: root.empty-text; color: C.muted; width: parent.width - 60px; wrap: word-wrap; horizontal-alignment: center; }
+                            ListView {
+                                x: 12px; width: parent.width - 16px;
+                                for t[i] in root.tracks: Rectangle {
+                                    height: 56px; border-radius: 8px;
+                                    property <bool> hot: tt.has-hover || rm.hover;
+                                    background: tt.pressed ? #ffffff20 : hot ? #ffffff10 : i == root.current ? #ffffff08 : #ffffff00;
+                                    animate background { duration: 130ms; easing: ease-out; }
+                                    accessible-role: button; accessible-label: t.title;
+                                    accessible-action-default => { root.play-track(i); }
+                                    tt := TouchArea { mouse-cursor: pointer; changed has-hover => { if self.has-hover { root.hint(t.id); } } clicked => { root.play-track(i); } }
+                                    HorizontalLayout {
+                                        padding-left: 8px; padding-right: 18px; padding-top: 6px; padding-bottom: 6px; spacing: 12px;
+                                        Rectangle {
+                                            width: 32px;
+                                            if i == root.current: Bars { run: root.playing; }
+                                            if i != root.current && !hot: Text { text: i + 1; color: C.muted; }
+                                            if i != root.current && hot: Text { text: "\u{f5b0}"; font-family: "Segoe Fluent Icons"; font-size: 13px; color: C.text; }
+                                        }
+                                        Art { size: 44; cover: t.id; }
+                                        VerticalLayout {
+                                            alignment: center; horizontal-stretch: 1;
+                                            Text { text: t.title; color: i == root.current ? C.rust : C.text; font-weight: 500; overflow: elide; }
+                                            Text { text: t.artist; color: C.muted; font-size: 12px; overflow: elide; }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            rm := Icon {
+                                                glyph: "\u{e74d}"; size: 14px; label: "Gỡ " + t.title + " khỏi danh sách";
+                                                visible: root.selected != -1; opacity: hot ? 1 : 0.4;
+                                                animate opacity { duration: 130ms; }
+                                                clicked => { root.remove-track(i, t.id); }
+                                            }
+                                        }
+                                        Text { text: t.time; color: C.muted; vertical-alignment: center; horizontal-alignment: right; min-width: 44px; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    }
+                }
+            }
+            // ======== Đang phát ========
+            if root.width > 1040px && root.now-id != "": Rectangle {
+                width: 288px; background: C.panel; border-radius: 12px;
+                property <float> seen: 0;
+                animate seen { duration: 260ms; easing: ease-out; }
+                init => { self.seen = 1; }
+                opacity: self.seen;
+                Rectangle { y: 0; height: min(400px, parent.height); border-radius: 12px; background: @linear-gradient(180deg, root.glow 0%, C.panel 100%); }
+                VerticalLayout {
+                    padding: 16px; spacing: 10px;
+                    HorizontalLayout {
+                        height: 28px;
+                        Text { text: "Đang phát"; color: C.text; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                        Rectangle {
+                            width: 104px; border-radius: 14px; background: wt.pressed ? #ffffff50 : wt.has-hover ? #ffffff38 : #ffffff20;
+                            animate background { duration: 150ms; }
+                            accessible-role: button; accessible-label: "Xem video"; accessible-action-default => { root.watch(); }
+                            Text { text: root.watching ? "Tắt hình" : "Xem video"; color: C.text; font-size: 12px; font-weight: 600; }
+                            wt := TouchArea { mouse-cursor: pointer; clicked => { root.watch(); } }
+                        }
+                    }
+                    Art { size: 256; cover: root.now-id; }
+                    Text { text: root.now-title; color: C.text; font-size: 19px; font-weight: 700; wrap: word-wrap; overflow: elide; max-height: 54px; }
+                    Text { text: root.now-artist; color: #d8ccc8; overflow: elide; }
+                    Text { text: "Tiếp theo"; color: C.text; font-weight: 700; }
+                    ListView {
+                        vertical-stretch: 1;
+                        for t[i] in root.up-next: Rectangle {
+                            height: 52px; border-radius: 8px; background: nt.pressed ? #ffffff20 : nt.has-hover ? #ffffff10 : #ffffff00;
+                            animate background { duration: 130ms; easing: ease-out; }
+                            accessible-role: button; accessible-label: t.title;
+                            accessible-action-default => { root.play-queue(i); }
+                            nt := TouchArea { mouse-cursor: pointer; changed has-hover => { if self.has-hover { root.hint(t.id); } } clicked => { root.play-queue(i); } }
+                            HorizontalLayout {
+                                padding: 4px; spacing: 10px;
+                                Art { size: 44; cover: t.id; }
+                                VerticalLayout {
+                                    alignment: center; horizontal-stretch: 1;
+                                    Text { text: t.title; color: C.text; font-size: 13px; overflow: elide; }
+                                    Text { text: t.artist; color: C.muted; font-size: 12px; overflow: elide; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // ======== Thanh điều khiển ========
+        HorizontalLayout {
+            height: 76px; padding-left: 8px; padding-right: 12px; spacing: 16px;
+            HorizontalLayout {
+                width: root.width * 0.28; spacing: 12px;
+                VerticalLayout { alignment: center; Art { size: 56; cover: root.now-id; } }
+                VerticalLayout {
+                    alignment: center; horizontal-stretch: 1;
+                    Text { text: root.now-title; color: C.text; font-weight: 600; overflow: elide; }
+                    Text { text: root.now-artist; color: C.muted; font-size: 12px; overflow: elide; }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1; alignment: center; spacing: 2px;
+                HorizontalLayout {
+                    alignment: center; spacing: 12px;
+                    VerticalLayout { alignment: center; Icon { glyph: "\u{e8b1}"; on: root.shuffle; label: "Trộn bài"; clicked => { root.toggle-shuffle(); } } }
+                    VerticalLayout { alignment: center; Icon { glyph: "\u{f8ac}"; label: "Bài trước"; clicked => { root.prev(); } } }
+                    PlayButton { d: 40px; playing: root.playing; clicked => { root.toggle(); } }
+                    VerticalLayout { alignment: center; Icon { glyph: "\u{f8ad}"; label: "Bài sau"; clicked => { root.next(); } } }
+                    VerticalLayout { alignment: center; Rectangle {
+                        width: 62px; height: 26px; border-radius: 13px;
+                        background: mt.has-hover ? #ffffff28 : #ffffff14;
+                        accessible-role: button; accessible-label: "Mix chuyển bài"; accessible-action-default => { root.cycle-mix(); }
+                        Text { text: root.mix > 0 ? "Mix " + root.mix + "s" : "Mix tắt"; font-size: 12px; font-weight: 600; color: root.mix > 0 ? C.rust : C.muted; }
+                        mt := TouchArea { mouse-cursor: pointer; clicked => { root.cycle-mix(); } }
+                    } }
+                }
+                HorizontalLayout {
+                    spacing: 10px; height: 18px;
+                    Text { width: 52px; text: st.pressed ? root.scrub-text : root.now-pos; color: st.pressed ? C.text : C.muted; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        property <float> at: clamp(st.pressed ? st.mouse-x / st.width : root.progress, 0, 1);
+                        animate at { duration: st.pressed ? 0ms : 180ms; easing: ease-out; }
+                        property <bool> hot: st.has-hover || st.pressed;
+                        Rectangle { height: hot ? 6px : 4px; border-radius: 3px; background: #ffffff24; }
+                        Rectangle { x: 0; height: hot ? 6px : 4px; border-radius: 3px; width: parent.width * at; background: hot ? C.rust : C.text; }
+                        if hot: Rectangle { x: parent.width * at - 7px; width: 14px; height: 14px; border-radius: 7px; background: C.text; }
+                        st := TouchArea {
+                            mouse-cursor: pointer;
+                            pointer-event(e) => {
+                                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { root.scrub(self.mouse-x / self.width); }
+                                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up { root.seek(self.mouse-x / self.width); }
+                            }
+                            moved => { root.scrub(self.mouse-x / self.width); }
+                        }
+                    }
+                    Text { width: 52px; text: root.now-len; color: C.muted; font-size: 12px; vertical-alignment: center; }
+                }
+            }
+            HorizontalLayout {
+                width: max(root.width * 0.2, 236px); spacing: 8px; alignment: end;
+                // Khi đang xem video, dòng "Đã gỡ" bị hình che nên có thêm nút hoàn tác ở đây
+                if root.can-undo && root.watching: VerticalLayout { alignment: center; Icon { glyph: "\u{e7a7}"; size: 15px; label: "Hoàn tác"; clicked => { root.undo(); } } }
+                if root.now-id != "": VerticalLayout { alignment: center; Icon { glyph: "\u{e74d}"; size: 15px; label: "Gỡ bài đang phát"; clicked => { root.remove-current(); } } }
+                VerticalLayout { alignment: center; if root.now-id != "": Icon { glyph: "\u{e714}"; size: 17px; label: "Xem video"; on: root.watching; clicked => { root.watch(); } } }
+                Text { text: root.volume == 0 ? "\u{e74f}" : "\u{e767}"; font-family: "Segoe Fluent Icons"; font-size: 16px; color: C.muted; vertical-alignment: center; }
+                VerticalLayout { alignment: center; width: min(130px, root.width * 0.14) - (root.can-undo && root.watching ? 44px : 0px);
+                    Rectangle {
+                        height: 20px;
+                        accessible-role: slider; accessible-label: "Âm lượng"; accessible-value: round(root.volume);
+                        Rectangle { height: 4px; border-radius: 2px; background: #ffffff24; }
+                        Rectangle { x: 0; height: 4px; border-radius: 2px; width: parent.width * root.volume / 100; background: vt.has-hover ? C.rust : C.text; }
+                        if vt.has-hover: Rectangle { x: parent.width * root.volume / 100 - 6px; width: 12px; height: 12px; border-radius: 6px; background: C.text; }
+                        vt := TouchArea {
+                            mouse-cursor: pointer;
+                            function set() { root.volume = clamp(self.mouse-x / self.width, 0, 1) * 100; root.volume-changed(root.volume); }
+                            pointer-event(e) => { if e.kind == PointerEventKind.down { self.set(); } }
+                            moved => { self.set(); }
+                            scroll-event(e) => { root.volume = clamp(root.volume + (e.delta-y > 0 ? 5 : -5), 0, 100); root.volume-changed(root.volume); accept }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ======== Xem video: hình do Windows vẽ đè lên ô "stage" ========
+    theater := Rectangle {
+        property <float> seen: root.watching ? 1 : 0;
+        animate seen { duration: 200ms; easing: ease-out; }
+        opacity: self.seen; visible: self.seen > 0;
+        x: root.full ? 0px : 280px; y: root.full ? 0px : 8px;
+        width: root.full ? root.width : root.width - 288px - (root.width > 1040px && root.now-id != "" ? 296px : 0px);
+        height: root.full ? root.height : root.height - 100px;
+        background: root.repaint ? #000000 : #010101; border-radius: root.full ? 0px : 12px;
+        TouchArea { }
+        if root.watching: keys := FocusScope {
+            init => { self.focus(); }
+            key-pressed(e) => {
+                if e.text == Key.Escape { if root.full { root.toggle-full(); } else { root.watch(); } return accept; }
+                if e.text == " " { root.toggle(); return accept; }
+                if e.text == "f" { root.toggle-full(); return accept; }
+                if e.text == Key.LeftArrow { root.nudge(-10); return accept; }
+                if e.text == Key.RightArrow { root.nudge(10); return accept; }
+                reject
+            }
+        }
+        if !root.full: HorizontalLayout {
+            y: 0; height: 48px; padding-left: 16px; padding-right: 8px; spacing: 4px;
+            Text { text: root.now-title; color: C.text; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            VerticalLayout { alignment: center; Icon { glyph: "\u{e740}"; size: 15px; label: "Toàn màn hình"; clicked => { root.toggle-full(); } } }
+            VerticalLayout { alignment: center; Icon { glyph: "\u{e711}"; size: 14px; label: "Đóng hình"; clicked => { root.watch(); } } }
+        }
+        stage := Rectangle {
+            x: 0; y: root.full ? 0px : 48px; width: parent.width; height: parent.height - self.y - (root.full ? 0px : 12px);
+            Text { text: root.video-note; color: C.muted; width: parent.width - 80px; wrap: word-wrap; horizontal-alignment: center; }
+            TouchArea { clicked => { root.toggle(); } double-clicked => { root.toggle-full(); } }
+        }
+    }
+
+    // ======== Thiết lập lần đầu ========
+    if root.setup != "": Rectangle {
+        background: #0d0b0cf2;
+        TouchArea { }
+        Rectangle {
+            width: 440px; height: 250px; border-radius: 14px; background: C.panel;
+            VerticalLayout {
+                padding: 28px; spacing: 14px; alignment: center;
+                Image { source: root.logo-big; width: 56px; height: 56px; }
+                Text { text: "Thiết lập lần đầu"; color: C.text; font-size: 20px; font-weight: 700; }
+                Text { text: root.setup; color: root.setup-failed ? C.rust : C.muted; wrap: word-wrap; }
+                if root.setup-failed: Rectangle {
+                    width: 120px; height: 36px; border-radius: 18px; background: rt.has-hover ? #ffb98c : C.rust;
+                    accessible-role: button; accessible-label: "Thử lại"; accessible-action-default => { root.retry-setup(); }
+                    Text { text: "Thử lại"; color: C.deep; font-weight: 700; }
+                    rt := TouchArea { mouse-cursor: pointer; clicked => { root.retry-setup(); } }
+                }
+            }
+        }
+    }
+
+}
