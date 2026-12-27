@@ -6,6 +6,7 @@ export struct TrackItem { id: string, title: string, artist: string, time: strin
 export global Media {
     in property <int> rev;                                  // tăng khi có ảnh mới tải xong
     pure callback art(string, int, int) -> image;           // (id video, cạnh tính bằng px logic, rev)
+    pure callback wave(int, int, float, float, float) -> image; // (rộng, cao tính bằng điểm ảnh, tỉ lệ màn hình, độ gợn 0..1, pha)
     pure callback tint(string, int) -> color;               // màu chủ đạo của ảnh bìa
 }
 
@@ -121,6 +122,81 @@ component NavRow inherits Rectangle {
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
+component Chip inherits Rectangle {
+    in property <string> text; in property <bool> on;
+    callback clicked;
+    height: 34px; border-radius: 17px; min-width: t.preferred-width + 32px; horizontal-stretch: 0;
+    background: on ? C.rust : ta.pressed ? #ffffff30 : ta.has-hover ? #ffffff22 : #ffffff14;
+    animate background { duration: 150ms; easing: ease-out; }
+    accessible-role: button; accessible-label: text; accessible-checked: on; accessible-action-default => { root.clicked(); }
+    t := Text { text: root.text; color: on ? C.deep : C.text; font-size: 13px; font-weight: 600; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Switch inherits Rectangle {
+    in-out property <bool> on;
+    in property <string> label; in property <string> note;
+    callback toggled;
+    height: 52px; border-radius: 8px; background: ta.has-hover ? #ffffff08 : #ffffff00;
+    accessible-role: switch; accessible-label: label; accessible-checked: on; accessible-action-default => { on = !on; root.toggled(); }
+    HorizontalLayout {
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center; horizontal-stretch: 1; spacing: 2px;
+            Text { text: label; color: C.text; font-weight: 600; overflow: elide; }
+            Text { text: note; color: C.muted; font-size: 12px; overflow: elide; }
+        }
+        VerticalLayout { alignment: center; Rectangle {
+            width: 44px; height: 24px; border-radius: 12px; background: on ? C.rust : #ffffff24;
+            animate background { duration: 150ms; }
+            Rectangle { x: on ? 23px : 3px; width: 18px; height: 18px; border-radius: 9px; background: on ? C.deep : C.text; animate x { duration: 150ms; easing: ease-out; } }
+        } }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { on = !on; root.toggled(); } }
+}
+
+// Thanh chỉnh từ -12 tới +12 dB, 0 ở giữa
+component Band inherits Rectangle {
+    in-out property <int> value;
+    in property <string> label;
+    callback moved(bool);                                   // true khi đã thả ra
+    height: 34px;
+    property <length> mid: track.width / 2;
+    property <length> knob: mid + (track.width - 16px) * value / 24;
+    HorizontalLayout {
+        spacing: 14px;
+        Text { width: 52px; text: label; color: C.text; font-size: 13px; vertical-alignment: center; }
+        track := Rectangle {
+            horizontal-stretch: 1;
+            accessible-role: slider; accessible-label: label; accessible-value: value; accessible-value-minimum: -12; accessible-value-maximum: 12;
+            Rectangle { height: 4px; border-radius: 2px; background: #ffffff24; }
+            Rectangle { x: mid - 1px; width: 2px; height: 12px; background: #ffffff40; }
+            Rectangle { x: min(mid, knob); width: abs((knob - mid) / 1px) * 1px; height: 4px; border-radius: 2px; background: C.rust; }
+            Rectangle { x: knob - 8px; width: 16px; height: 16px; border-radius: 8px; background: ta.has-hover || ta.pressed ? #ffffff : C.text; }
+            ta := TouchArea {
+                mouse-cursor: pointer;
+                function set() { value = clamp(round((self.mouse-x - mid) / (self.width - 16px) * 24), -12, 12); }
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { self.set(); root.moved(false); }
+                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.up { root.moved(true); }
+                }
+                moved => { self.set(); root.moved(false); }
+            }
+        }
+        Text { width: 48px; text: (value > 0 ? "+" : "") + value + " dB"; color: C.muted; font-size: 12px; vertical-alignment: center; horizontal-alignment: right; }
+    }
+}
+
+component Group inherits Rectangle {
+    in property <string> title;
+    background: #ffffff0a; border-radius: 12px;
+    VerticalLayout {
+        padding: 18px; spacing: 10px;
+        Text { text: title; color: C.text; font-size: 17px; font-weight: 700; }
+        @children
+    }
+}
+
 export component App inherits Window {
     title: "UTube Rust";
     icon: root.logo-big;
@@ -152,6 +228,14 @@ export component App inherits Window {
     in property <string> now-pos;
     in property <string> now-len;
     in property <float> progress;
+    in property <bool> lively: true;                        // false: không ai nhìn thấy cửa sổ, đừng tốn CPU vẽ sóng
+    in-out property <bool> wavy: true;
+    in-out property <int> quality: 1080;
+    in-out property <int> bass; in-out property <int> mid; in-out property <int> treble;
+    in-out property <bool> level;
+    callback tuned(bool);
+    property <float> phase;
+    Timer { interval: 33ms; running: root.wavy && root.playing && root.lively && !root.full && root.progress > 0; triggered => { root.phase = mod(root.phase + 0.7, 28); } }
     in property <bool> playing;
     in property <bool> shuffle;
     in-out property <float> volume: 70;
@@ -218,6 +302,7 @@ export component App inherits Window {
                     }
                     NavRow { glyph: "\u{e80f}"; text: "Trang chủ"; on: root.selected == -3; clicked => { root.pick(-3); } }
                     NavRow { glyph: "\u{e735}"; text: "Nghe nhiều"; on: root.selected == -2; clicked => { root.pick(-2); } }
+                    NavRow { glyph: "\u{e713}"; text: "Cài đặt"; on: root.selected == -4; clicked => { root.pick(-4); } }
                     Rectangle { height: 1px; background: C.raised; }
                     HorizontalLayout {
                         height: 42px; padding-left: 12px;
@@ -357,8 +442,51 @@ export component App inherits Window {
                             }
                         }
                     }
+                    // ---- Cài đặt ----
+                    if root.selected == -4: ScrollView {
+                        y: (1 - root.enter) * 18px; width: 100%; height: 100%;
+                        content-width: self.visible-width;
+                        content-height: sets.preferred-height;
+                        sets := VerticalLayout {
+                            padding-left: 20px; padding-right: 20px; padding-top: 12px; padding-bottom: 20px; spacing: 14px; alignment: start;
+                            Text { text: "Cài đặt"; font-size: 32px; font-weight: 800; color: C.text; }
+                            Group {
+                                title: "Hình ảnh";
+                                Text { text: "Độ phân giải video tối đa. Mức thấp nhẹ máy và tốn ít mạng hơn, áp dụng từ lần mở hình tiếp theo."; color: C.muted; font-size: 12px; wrap: word-wrap; }
+                                HorizontalLayout {
+                                    spacing: 8px; alignment: start;
+                                    for q in [360, 480, 720, 1080]: Chip { text: q + "p"; on: root.quality == q; clicked => { root.quality = q; root.tuned(true); } }
+                                }
+                            }
+                            Group {
+                                title: "Âm thanh";
+                                Text { text: "App luôn lấy luồng AAC tốt nhất YouTube cho nghe không cần đăng nhập, khoảng 130 kbps. Chỉnh âm sắc bên dưới có tác dụng ngay."; color: C.muted; font-size: 12px; wrap: word-wrap; }
+                                HorizontalLayout {
+                                    spacing: 8px; alignment: start;
+                                    for p in [
+                                        { name: "Gốc", b: 0, m: 0, t: 0 },
+                                        { name: "Bass mạnh", b: 7, m: 0, t: 1 },
+                                        { name: "Rõ giọng", b: -3, m: 4, t: 1 },
+                                        { name: "Sáng", b: 0, m: 0, t: 5 },
+                                        { name: "Dịu", b: -2, m: 0, t: -5 },
+                                    ]: Chip {
+                                        text: p.name; on: root.bass == p.b && root.mid == p.m && root.treble == p.t;
+                                        clicked => { root.bass = p.b; root.mid = p.m; root.treble = p.t; root.tuned(true); }
+                                    }
+                                }
+                                Band { label: "Trầm"; value <=> root.bass; moved(done) => { root.tuned(done); } }
+                                Band { label: "Giữa"; value <=> root.mid; moved(done) => { root.tuned(done); } }
+                                Band { label: "Cao"; value <=> root.treble; moved(done) => { root.tuned(done); } }
+                                Switch { label: "Cân bằng âm lượng"; note: "Bài quá to được hạ xuống, bài quá nhỏ được nâng lên"; on <=> root.level; toggled => { root.tuned(true); } }
+                            }
+                            Group {
+                                title: "Giao diện";
+                                Switch { label: "Thanh thời gian gợn sóng"; note: "Tự nghỉ khi thu nhỏ cửa sổ hoặc đang chơi game toàn màn hình"; on <=> root.wavy; toggled => { root.tuned(true); } }
+                            }
+                        }
+                    }
                     // ---- Trang playlist / tìm kiếm ----
-                    if root.selected != -3: VerticalLayout {
+                    if root.selected > -3: VerticalLayout {
                         y: (1 - root.enter) * 18px; width: 100%; height: 100%;
                         HorizontalLayout {
                             height: 178px; padding-left: 20px; padding-right: 20px; padding-top: 6px; padding-bottom: 12px; spacing: 20px;
@@ -503,9 +631,14 @@ export component App inherits Window {
                         property <float> at: clamp(st.pressed ? st.mouse-x / st.width : root.progress, 0, 1);
                         animate at { duration: st.pressed ? 0ms : 180ms; easing: ease-out; }
                         property <bool> hot: st.has-hover || st.pressed;
-                        Rectangle { height: hot ? 6px : 4px; border-radius: 3px; background: #ffffff24; }
-                        Rectangle { x: 0; height: hot ? 6px : 4px; border-radius: 3px; width: parent.width * at; background: hot ? C.rust : C.text; }
-                        if hot: Rectangle { x: parent.width * at - 7px; width: 14px; height: 14px; border-radius: 7px; background: C.text; }
+                        // Phần đã nghe gợn sóng và trôi như Android; dừng hoặc đang kéo thì duỗi thẳng
+                        property <float> amp: root.wavy && root.playing && !st.pressed ? 1 : 0;
+                        animate amp { duration: 400ms; easing: ease-in-out; }
+                        property <length> knob: (self.width - 4px) * at;
+                        property <int> heard: floor((knob - 4px) / 1phx);
+                        Rectangle { x: knob + 8px; width: max(0px, parent.width - self.x); height: 4px; border-radius: 2px; background: #ffffff24; }
+                        if heard > 4: Image { x: 0; y: 0; width: heard * 1phx; height: floor(parent.height / 1phx) * 1phx; source: Media.wave(heard, floor(parent.height / 1phx), 1px / 1phx, amp, root.phase); }
+                        if root.now-id != "": Rectangle { x: knob; width: 4px; height: hot ? 18px : 14px; border-radius: 2px; background: hot ? C.text : C.rust; animate height { duration: 120ms; } }
                         st := TouchArea {
                             mouse-cursor: pointer;
                             pointer-event(e) => {

@@ -2,3 +2,4 @@ target/
 yt-dlp.exe
 deno.exe
 library.json*
+dist/

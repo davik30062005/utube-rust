@@ -1,13 +1,13 @@
 //! Hỏi YouTube qua yt-dlp. Nó chỉ chạy vài giây mỗi lần rồi thoát.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, io::{BufRead, BufReader, Read}, os::windows::process::CommandExt, path::PathBuf, process::{Command, Stdio}, sync::{Arc, Mutex}, time::{Duration, SystemTime, UNIX_EPOCH}};
+use std::{collections::BTreeMap, io::{BufRead, BufReader, Read}, os::windows::process::CommandExt, path::PathBuf, process::{Command, Stdio}, sync::{atomic::{AtomicU32, Ordering}, Arc, Mutex}, time::{Duration, SystemTime, UNIX_EPOCH}};
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 pub struct Track { pub id: String, pub title: String, pub artist: String, pub secs: u32 }
 
 #[derive(Clone)]
-pub struct Audio { pub url: String, pub headers: Vec<(String, String)>, pub available_at: u64, id: String, picture: bool, usual: bool }
+pub struct Audio { pub url: String, pub headers: Vec<(String, String)>, pub available_at: u64, id: String, pub size: u32, usual: bool } // size: cạnh ngắn của hình, 0 là tiếng
 impl Audio {
     /// YouTube bắt chờ tới thời điểm này mới cho tải
     pub fn wait(&self) {
@@ -20,7 +20,7 @@ impl Audio {
         let ask = || remember(&USUAL, &self.id, true);
         let s = ask().or_else(|_| { std::thread::sleep(Duration::from_secs(1)); ask() }).ok()?;
         *slot(&KNOWN, &self.id).lock().unwrap() = Some(s.clone()); // lần sau dùng luôn luồng thường
-        let a = if self.picture { s.picture } else { s.sound }?;
+        let a = if self.size > 0 { s.pictures.into_iter().find(|p| p.size == self.size) } else { s.sound }?;
         a.wait();
         Some(a)
     }
@@ -154,13 +154,15 @@ pub fn channel(url: &str) -> Result<(String, Vec<(String, String)>), String> {
 fn streams(id: &str) -> Result<Streams, String> { remember(&KNOWN, id, false) }
 pub fn video(id: &str) -> Result<Track, String> { Ok(streams(id)?.track) }
 pub fn resolve(id: &str) -> Result<Audio, String> { streams(id)?.sound.ok_or("Video này không có luồng tiếng phù hợp".into()) }
-/// Chỉ hình, H.264 tối đa 1080p
-pub fn picture(id: &str) -> Result<Audio, String> { streams(id)?.picture.ok_or("Video này không có luồng hình phù hợp".into()) }
+/// Độ phân giải tối đa, chọn trong Cài đặt
+pub static MAX: AtomicU32 = AtomicU32::new(1080);
+/// Chỉ hình, H.264. Không có mức nào đủ nhỏ thì lấy mức nhỏ nhất.
+pub fn picture(id: &str) -> Result<Audio, String> { choose(streams(id)?.pictures, MAX.load(Ordering::Relaxed)).ok_or("Video này không có luồng hình phù hợp".into()) }
 /// Hỏi trước để lúc bấm là có ngay
 pub fn warm(id: &str) { let _ = streams(id); }
 
 #[derive(Clone)]
-struct Streams { track: Track, sound: Option<Audio>, picture: Option<Audio>, until: u64 }
+struct Streams { track: Track, sound: Option<Audio>, pictures: Vec<Audio>, until: u64 }
 
 /// Link dùng được vài giờ nên nhớ lại. Mỗi video một khoá: bấm lúc đang hỏi dở thì đợi chung kết quả đó.
 type Slot = Arc<Mutex<Option<Streams>>>;
@@ -179,11 +181,11 @@ fn remember(slots: &Slots, id: &str, usual: bool) -> Result<Streams, String> {
     if let Some(s) = known.as_ref().filter(|s| s.until > now) { return Ok(s.clone()) }
     let (v, usual) = info(id, usual)?;
     let track = Track { id: id.into(), title: s(&v, "title"), artist: s(&v, "channel"), secs: v["duration"].as_f64().unwrap_or(0.0) as u32 };
-    let mark = |a: Audio, picture| Audio { id: id.into(), picture, usual, ..a };
-    let (sound, picture) = (best_sound(&v).map(|a| mark(a, false)), best_picture(&v).map(|a| mark(a, true)));
+    let mark = |a: Audio| Audio { id: id.into(), usual, ..a };
+    let (sound, pictures) = (best_sound(&v).map(mark), pictures(&v).into_iter().map(mark).collect::<Vec<_>>());
     // Chừa đủ thời gian để nghe hết bài trước khi link hết hạn
-    let until = [&sound, &picture].into_iter().flatten().filter_map(|a| expiry(&a.url)).min().unwrap_or(now + 3600).saturating_sub(track.secs as u64 + 900);
-    let found = Streams { track, sound, picture, until };
+    let until = sound.iter().chain(&pictures).filter_map(|a| expiry(&a.url)).min().unwrap_or(now + 3600).saturating_sub(track.secs as u64 + 900);
+    let found = Streams { track, sound, pictures, until };
     *known = Some(found.clone());
     Ok(found)
 }
@@ -212,7 +214,7 @@ fn codec<'a>(f: &'a Value, k: &str) -> &'a str { f[k].as_str().unwrap_or("none")
 fn audio(f: &Value) -> Audio {
     let headers = f["http_headers"].as_object().into_iter().flatten()
         .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
-    Audio { url: s(f, "url"), headers, available_at: f["available_at"].as_u64().unwrap_or(0), id: String::new(), picture: false, usual: false }
+    Audio { url: s(f, "url"), headers, available_at: f["available_at"].as_u64().unwrap_or(0), id: String::new(), size: 0, usual: false }
 }
 /// AAC, ưu tiên tiếng gốc (không phải lồng tiếng), không nén động
 fn best_sound(v: &Value) -> Option<Audio> {
@@ -220,10 +222,22 @@ fn best_sound(v: &Value) -> Option<Audio> {
         .max_by_key(|f| { let id = s(f, "format_id"); (f["language_preference"].as_i64().unwrap_or(-1), !id.contains("drc"), id.starts_with("140"), f["abr"].as_f64().unwrap_or(0.0) as i64) })
         .map(audio)
 }
-fn best_picture(v: &Value) -> Option<Audio> {
-    formats(v).filter(|f| codec(f, "acodec") == "none" && codec(f, "vcodec").starts_with("avc1") && f["height"].as_u64().is_some_and(|h| h <= 1080))
-        .max_by_key(|f| (f["height"].as_u64(), f["fps"].as_f64().unwrap_or(0.0) as i64, f["tbr"].as_f64().unwrap_or(0.0) as i64))
-        .map(audio)
+/// Mỗi độ phân giải một luồng, từ nhỏ tới lớn, ưu tiên nhiều khung hình hơn
+fn pictures(v: &Value) -> Vec<Audio> {
+    // Video dọc 1080x1920 cũng là 1080p: tính theo cạnh ngắn
+    let size = |f: &Value| f["height"].as_u64().map(|h| h.min(f["width"].as_u64().unwrap_or(h)) as u32);
+    let mut best: BTreeMap<u32, ((i64, i64), Audio)> = BTreeMap::new();
+    for f in formats(v).filter(|f| codec(f, "acodec") == "none" && codec(f, "vcodec").starts_with("avc1")) {
+        let Some(size) = size(f).filter(|s| (1..=1080).contains(s)) else { continue };
+        let rank = (f["fps"].as_f64().unwrap_or(0.0) as i64, f["tbr"].as_f64().unwrap_or(0.0) as i64);
+        if best.get(&size).is_none_or(|b| rank >= b.0) { best.insert(size, (rank, Audio { size, ..audio(f) })); }
+    }
+    best.into_values().map(|b| b.1).collect()
+}
+fn choose(mut all: Vec<Audio>, max: u32) -> Option<Audio> {
+    if all.is_empty() { return None }
+    let i = all.iter().rposition(|p| p.size <= max).unwrap_or(0);
+    Some(all.swap_remove(i))
 }
 fn expiry(url: &str) -> Option<u64> { url.split(['?', '&']).find_map(|p| p.strip_prefix("expire="))?.parse().ok() }
 
@@ -236,7 +250,9 @@ mod tests {
         let v = serde_json::json!({"formats": [f("139", "none", "mp4a.40.5", 0, -1), f("140-drc", "none", "mp4a.40.2", 0, 10), f("140-0", "none", "mp4a.40.2", 0, 10), f("140-1", "none", "mp4a.40.2", 0, -10), f("251", "none", "opus", 0, 10),
             f("136", "avc1.4d", "none", 720, -1), f("137", "avc1.64", "none", 1080, -1), f("401", "av01", "none", 2160, -1), f("266", "avc1.64", "none", 2160, -1), f("18", "avc1.42", "mp4a.40.2", 360, -1)]});
         assert!(best_sound(&v).unwrap().url.ends_with("i=140-0"));
-        assert!(best_picture(&v).unwrap().url.ends_with("i=137"));
+        let at = |max| choose(pictures(&v), max).unwrap().url;
+        assert!(at(1080).ends_with("i=137") && at(720).ends_with("i=136") && at(480).ends_with("i=136"));
+        assert!(choose(vec![], 1080).is_none());
         assert_eq!(expiry(&best_sound(&v).unwrap().url), Some(99));
         assert!(best_sound(&serde_json::json!({})).is_none());
     }

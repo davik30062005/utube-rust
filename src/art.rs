@@ -23,6 +23,7 @@ pub fn install(app: &App) {
         app: app.as_weak(), queue, images: HashMap::new(), asked: HashSet::new(), tints: HashMap::new(), clock: 0, bytes: 0,
     }));
     let m = app.global::<Media>();
+    m.on_wave(|w, h, scale, amp, phase| slint::Image::from_rgba8_premultiplied(wave(w.max(1) as u32, h.max(1) as u32, scale, amp, phase)));
     m.on_art(|id, size, _| A.with(|a| a.borrow_mut().as_mut().map(|c| c.get(id.as_str(), size as u32)).unwrap_or_default()));
     m.on_tint(|id, _| A.with(|a| a.borrow().as_ref().and_then(|c| c.tints.get(id.as_str()).copied()))
         .unwrap_or(Color::from_rgb_u8(0x1c, 0x3a, 0x40)));
@@ -112,4 +113,36 @@ fn load(agent: &ureq::Agent, id: &str, size: u32) -> Option<(SharedPixelBuffer<R
         *o = Rgba8Pixel { r: p[0], g: p[1], b: p[2], a: (a * 255.0) as u8 };
     }
     Some((out, tint))
+}
+
+/// Đường sóng dày 4px, biên độ 3px, mỗi nhịp 28px; khử răng cưa theo khoảng cách tới đường.
+fn wave(w: u32, h: u32, scale: f32, amp: f32, phase: f32) -> slint::SharedPixelBuffer<slint::Rgba8Pixel> {
+    let mut b = slint::SharedPixelBuffer::new(w, h);
+    let (r, a, k) = (2.0 * scale, 3.0 * scale * amp, std::f32::consts::TAU / (28.0 * scale));
+    let (first, last) = (r, (w as f32 - r).max(r));
+    // Mỗi cột: tâm đường, độ nghiêng (để nét dày đều) và phần lùi vào ở hai đầu bo tròn
+    let cols: Vec<(f32, f32, f32)> = (0..w).map(|x| {
+        let x = x as f32 + 0.5;
+        let on = x.clamp(first, last);
+        let (s, c) = ((on - phase * scale) * k).sin_cos();
+        (h as f32 / 2.0 + a * s, 1.0 / (1.0 + (a * k * c).powi(2)).sqrt(), x - on)
+    }).collect();
+    for (i, p) in b.make_mut_slice().iter_mut().enumerate() {
+        let (mid, slope, out) = cols[i % w as usize];
+        let d = ((i as u32 / w) as f32 + 0.5 - mid) * slope;
+        let v = (r + 0.5 - d.hypot(out)).clamp(0.0, 1.0);
+        *p = slint::Rgba8Pixel::new((255.0 * v) as u8, (154.0 * v) as u8, (92.0 * v) as u8, (255.0 * v) as u8);
+    }
+    b
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn wave_moves_and_flattens() {
+        let row = |amp, phase, x: usize| { let b = super::wave(300, 27, 1.5, amp, phase); let s = b.as_slice(); (0..27).map(|y| y as f32 * s[y * 300 + x].a as f32).sum::<f32>() / (0..27).map(|y| s[y * 300 + x].a as f32).sum::<f32>() };
+        assert!((row(0.0, 0.0, 50) - row(0.0, 9.0, 80)).abs() < 0.1); // thẳng
+        assert!((row(1.0, 0.0, 50) - row(1.0, 14.0, 50)).abs() > 3.0); // nửa nhịp sau thì ở phía bên kia
+        assert!((row(1.0, 0.0, 50) - row(1.0, 28.0, 50)).abs() < 0.1); // hết một nhịp thì khớp lại, không giật
+    }
 }

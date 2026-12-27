@@ -31,7 +31,7 @@ impl Playing {
             .map_err(|e| format!("Không giải mã được: {e}"))?;
         self.sink.set_volume(volume);
         if paused { self.sink.pause(); }
-        self.sink.append(dec.skip_duration(Duration::from_secs_f32((secs - start).max(0.0))));
+        self.sink.append(crate::tone::Shaped::new(dec.skip_duration(Duration::from_secs_f32((secs - start).max(0.0)))));
         self.from = secs.max(0.0);
         Ok(())
     }

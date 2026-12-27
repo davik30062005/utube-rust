@@ -18,11 +18,15 @@ pub struct Library {
     pub shuffle: bool,
     pub mix: f32, // số giây mix giữa hai bài, 0 là tắt
     pub resume: HashMap<String, f32>, // video dài: giây đang nghe dở
+    pub height: u32, // độ phân giải video tối đa
+    pub tone: [i32; 3], // trầm, giữa, cao (dB)
+    pub level: bool, // cân bằng âm lượng giữa các bài
+    pub wavy: bool, // thanh thời gian gợn sóng
     #[serde(skip)]
     pub unread: bool, // có file mà không đọc được: không được ghi đè
 }
 impl Default for Library {
-    fn default() -> Self { Library { playlists: vec![], channels: vec![], plays: HashMap::new(), volume: 70.0, shuffle: false, mix: 6.0, resume: HashMap::new(), unread: false } }
+    fn default() -> Self { Library { playlists: vec![], channels: vec![], plays: HashMap::new(), volume: 70.0, shuffle: false, mix: 6.0, resume: HashMap::new(), height: 1080, tone: [0; 3], level: false, wavy: true, unread: false } }
 }
 
 impl Library {

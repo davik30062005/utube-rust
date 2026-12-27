@@ -1,5 +1,5 @@
 #![windows_subsystem = "windows"]
-mod art; mod deps; mod hotkeys; mod logo; mod player; mod store; mod stream; mod video; mod yt;
+mod art; mod deps; mod hotkeys; mod logo; mod player; mod store; mod stream; mod tone; mod video; mod yt;
 
 use player::{Cmd, Event};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -13,7 +13,7 @@ slint::include_modules!();
 const LONG: u32 = 15 * 60; // từ 15 phút trở lên thì nhớ chỗ nghe dở
 
 #[derive(Clone, PartialEq)]
-enum View { Home, Top, List(String), Search(String, Vec<Track>) }
+enum View { Home, Settings, Top, List(String), Search(String, Vec<Track>) }
 
 /// Hình đang xem. Khi tua, hình cũ đứng yên tại chỗ cho tới khi hình mới có khung đầu tiên.
 struct Show { src: stream::HttpSource, now: Option<video::Video>, next: Option<(video::Video, f32)>, old: Option<(video::Video, u8)> }
@@ -38,6 +38,10 @@ thread_local! { static P: RefCell<Option<Player>> = const { RefCell::new(None) }
 fn with(f: impl FnOnce(&mut Player)) { P.with(|p| if let Some(p) = p.borrow_mut().as_mut() { f(p) }) }
 /// Chạy trên luồng giao diện, gọi được từ luồng bất kỳ
 fn ui(f: impl FnOnce(&mut Player) + Send + 'static) { let _ = slint::invoke_from_event_loop(move || with(f)); }
+fn apply(l: &Library) {
+    yt::MAX.store(l.height, Ordering::Relaxed);
+    tone::set(tone::Tone { gains: l.tone.map(|g| g.clamp(-12, 12) as f32), level: l.level });
+}
 fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() }
 fn time(s: u32) -> String {
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
@@ -61,6 +65,7 @@ impl Player {
             View::Home | View::Top => self.lib.most_played(),
             View::List(u) => self.lib.playlists.iter().find(|p| p.url == *u).map(|p| p.tracks.clone()).unwrap_or_default(),
             View::Search(_, t) => t.clone(),
+            View::Settings => vec![],
         }
     }
 
@@ -75,6 +80,7 @@ impl Player {
         self.ui.set_home_tracks(model(&self.lib.most_played().into_iter().take(8).collect::<Vec<_>>()));
         let (sel, kind, head, empty) = match &self.view {
             View::Home => (-3, "", String::new(), ""),
+            View::Settings => (-4, "", String::new(), ""),
             View::Top => (-2, "Dành cho bạn", "Nghe nhiều".to_string(), "Các bài bạn nghe trên 30 giây sẽ hiện ở đây, bài nghe nhiều nhất đứng đầu."),
             View::List(u) => match self.lib.playlists.iter().position(|p| p.url == *u) {
                 Some(i) => (i as i32, if u.ends_with("/videos") { "Kênh" } else { "Playlist" }, self.lib.playlists[i].title.clone(), if let Some(e) = self.wrong.get(u) { e.as_str() } else if self.lib.playlists[i].synced == 0 { "Đang nạp danh sách bài…" } else { "Playlist này không có bài nào phát được." }),
@@ -539,7 +545,7 @@ impl Player {
     fn pick(&mut self, i: i32) {
         if self.watching { self.unwatch(); }
         self.status("");
-        self.view = match i { -2 => View::Top, i if i >= 0 && (i as usize) < self.lib.playlists.len() => View::List(self.lib.playlists[i as usize].url.clone()), _ => View::Home };
+        self.view = match i { -4 => View::Settings, -2 => View::Top, i if i >= 0 && (i as usize) < self.lib.playlists.len() => View::List(self.lib.playlists[i as usize].url.clone()), _ => View::Home };
         self.refresh();
         if let View::List(u) = self.view.clone() {
             if self.list(&u).is_some_and(|l| now().saturating_sub(l.synced) > 600) { self.sync(vec![u], vec![]); }
@@ -556,7 +562,7 @@ impl Player {
         let list = match self.view.clone() {
             View::Top | View::Home => { plays = self.lib.plays.remove(id).map(|p| p.1); None }
             View::List(u) => self.take_out(&u, id),
-            View::Search(..) => return,
+            View::Search(..) | View::Settings => return,
         };
         let mut queued = None;
         if k == Some(self.at) { self.gone = Some(id.into()); }
@@ -680,6 +686,7 @@ fn picture(size: u32) -> slint::Image {
 
 /// `utube-rust --check "<từ khoá hoặc link>"`: thử không cần giao diện, in kết quả ra stdout.
 fn check(arg: &str) -> Result<(), String> {
+    apply(&Library::load());
     let t0 = Instant::now();
     let tracks = match yt::parse(arg)? {
         Input::Search(q) => yt::search(&q)?,
@@ -696,6 +703,7 @@ fn check(arg: &str) -> Result<(), String> {
     let t0 = Instant::now();
     let a = yt::resolve(&t.id)?;
     println!("resolve {:.1}s", t0.elapsed().as_secs_f32());
+    if let Ok(p) = yt::picture(&t.id) { println!("picture {}p", p.size); }
     let src = stream::HttpSource::open(a)?;
     println!("open {:.1}s, {} bytes", t0.elapsed().as_secs_f32(), src.len());
     let (etx, erx) = std::sync::mpsc::channel();
@@ -753,6 +761,14 @@ fn main() {
     app.on_remove_track(|i, id| with(|p| p.remove_track(i as usize, &id)));
     app.on_remove_current(|| with(Player::remove_current));
     app.on_undo(|| with(Player::undo));
+    // Thu nhỏ hoặc đang có game toàn màn hình thì ngừng vẽ thanh sóng
+    let (weak, look) = (app.as_weak(), slint::Timer::default());
+    look.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || if let Some(a) = weak.upgrade() {
+        let mut state = 0;
+        unsafe { windows_sys::Win32::UI::Shell::SHQueryUserNotificationState(&mut state); }
+        let game = matches!(state, windows_sys::Win32::UI::Shell::QUNS_BUSY | windows_sys::Win32::UI::Shell::QUNS_RUNNING_D3D_FULL_SCREEN);
+        a.set_lively(!game && !a.window().is_minimized());
+    });
     app.on_play_track(|i| with(|p| { let q = p.visible(); p.start(q, i as usize); p.source = p.shown_list() }));
     app.on_play_home(|i| with(|p| { let q = p.lib.most_played(); p.start(q, i as usize) }));
     app.on_play_all(|| with(|p| {
@@ -778,6 +794,22 @@ fn main() {
     app.on_volume_changed(|v| with(|p| p.set_volume(v)));
     app.on_toggle_shuffle(|| with(|p| { p.lib.shuffle = !p.lib.shuffle; p.ui.set_shuffle(p.lib.shuffle); p.plan_next(); p.save(); }));
     app.set_mix(lib.mix as i32);
+    app.set_quality(lib.height as i32);
+    app.set_bass(lib.tone[0]);
+    app.set_mid(lib.tone[1]);
+    app.set_treble(lib.tone[2]);
+    app.set_level(lib.level);
+    app.set_wavy(lib.wavy);
+    apply(&lib);
+    // Đang kéo thì chỉ nghe thử, thả ra mới lưu
+    app.on_tuned(|save| with(|p| {
+        let u = &p.ui;
+        p.lib.height = u.get_quality().clamp(144, 1080) as u32;
+        p.lib.tone = [u.get_bass(), u.get_mid(), u.get_treble()];
+        (p.lib.level, p.lib.wavy) = (u.get_level(), u.get_wavy());
+        apply(&p.lib);
+        if save { p.save(); }
+    }));
     app.on_cycle_mix(|| with(|p| {
         p.lib.mix = match p.lib.mix as i32 { 0 => 3.0, 1..=3 => 6.0, 4..=6 => 10.0, _ => 0.0 };
         p.ui.set_mix(p.lib.mix as i32);
@@ -824,4 +856,120 @@ fn main() {
         if p.queue.get(p.at).is_some_and(|t| t.secs >= LONG && p.pos + 60.0 < t.secs as f32) { let id = p.queue[p.at].id.clone(); p.lib.resume.insert(id, p.pos); }
         p.save()
     });
+}
+
+/// Vẽ giao diện trong bộ nhớ, không mở cửa sổ nào
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slint::platform::{software_renderer::{MinimalSoftwareWindow, RepaintBufferType}, Platform, PointerEventButton, WindowAdapter, WindowEvent};
+    use std::{cell::{Cell, RefCell}, rc::Rc};
+    const W: u32 = 1800;
+    const H: u32 = 1110;
+    thread_local! { static CLOCK: Cell<u64> = const { Cell::new(0) }; }
+    struct Fake(Rc<MinimalSoftwareWindow>);
+    impl Platform for Fake {
+        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> { Ok(self.0.clone()) }
+        fn duration_since_start(&self) -> Duration { Duration::from_millis(CLOCK.get()) }
+    }
+
+    #[test]
+    fn settings_and_wave() {
+        let win = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+        slint::platform::set_platform(Box::new(Fake(win.clone()))).unwrap();
+        let app = App::new().unwrap();
+        art::install(&app);
+        win.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 1.5 });
+        win.set_size(slint::PhysicalSize::new(W, H));
+        app.show().unwrap();
+        let buf = RefCell::new(vec![slint::Rgb8Pixel::default(); (W * H) as usize]);
+        let run = |ms: u64| for _ in 0..ms.div_ceil(33) {
+            CLOCK.set(CLOCK.get() + 33);
+            slint::platform::update_timers_and_animations();
+            win.draw_if_needed(|r| { r.render(&mut buf.borrow_mut(), W as usize); });
+        };
+        let shot = |name: &str| if let Ok(d) = std::env::var("SHOTS") {
+            let b: Vec<u8> = buf.borrow().iter().flat_map(|p| [p.r, p.g, p.b]).collect();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(std::fs::File::create(format!("{d}/{name}.jpg")).unwrap(), 92).encode(&b, W, H, image::ExtendedColorType::Rgb8).unwrap();
+        };
+        let mouse = |kind: u8, x: f32, y: f32| {
+            let position = slint::LogicalPosition::new(x, y);
+            win.dispatch_event(match kind { 0 => WindowEvent::PointerMoved { position }, 1 => WindowEvent::PointerPressed { position, button: PointerEventButton::Left }, _ => WindowEvent::PointerReleased { position, button: PointerEventButton::Left } });
+            run(33);
+        };
+        let click = |x, y| { mouse(0, x, y); mouse(1, x, y); mouse(2, x, y); };
+        let log = Rc::new(RefCell::new(vec![]));
+        let (l, weak) = (log.clone(), app.as_weak());
+        app.on_tuned(move |save| { let a = weak.unwrap(); l.borrow_mut().push((save, a.get_quality(), a.get_bass(), a.get_mid(), a.get_treble(), a.get_level(), a.get_wavy())); });
+        let weak = app.as_weak();
+        app.on_pick(move |i| weak.unwrap().set_selected(i));
+        app.set_greeting("Chào buổi tối".into());
+        app.set_now_id("x".into());
+        app.set_now_title("Bài thử".into());
+        app.set_now_artist("Ca sĩ".into());
+        app.set_now_pos("1:20".into());
+        app.set_now_len("3:36".into());
+        app.set_volume(40.0);
+        app.set_progress(0.5);
+        app.set_playing(true);
+        app.set_selected(-3);
+        app.invoke_enter_page();
+        run(1000);
+
+        // Sóng: đang phát thì trôi, dừng thì đứng yên và thẳng
+        let bar = || buf.borrow()[(W * 1056) as usize..].to_vec();
+        let a = bar();
+        run(200);
+        assert!(a != bar(), "sóng phải trôi");
+        shot("wave1");
+        let t = Instant::now();
+        run(3300);
+        println!("100 khung hình sóng: {:?}", t.elapsed());
+        app.set_playing(false);
+        run(800);
+        let a = bar();
+        run(300);
+        assert!(a == bar(), "dừng rồi thì không vẽ lại");
+        shot("wave2");
+        app.set_playing(true);
+        app.set_lively(false);
+        run(800);
+        let a = bar();
+        run(300);
+        assert!(a == bar(), "không ai nhìn thì không vẽ");
+        app.set_lively(true);
+
+        app.invoke_pick(-4);
+        run(800);
+        shot("set1");
+        click(418.0, 237.0); // 480p
+        assert_eq!(log.borrow().last(), Some(&(true, 480, 0, 0, 0, false, true)));
+        click(428.0, 397.0); // Bass mạnh
+        assert_eq!(log.borrow().last(), Some(&(true, 480, 7, 0, 1, false, true)));
+        // Kéo "Cao" sang trái hết cỡ: đang kéo thì chưa lưu, thả ra mới lưu
+        mouse(0, 590.0, 528.0);
+        mouse(1, 590.0, 528.0);
+        mouse(0, 300.0, 528.0);
+        assert_eq!(log.borrow().last(), Some(&(false, 480, 7, 0, -12, false, true)));
+        mouse(2, 300.0, 528.0);
+        assert_eq!(log.borrow().last(), Some(&(true, 480, 7, 0, -12, false, true)));
+        click(836.0, 581.0); // cân bằng âm lượng
+        assert_eq!(log.borrow().last(), Some(&(true, 480, 7, 0, -12, true, true)));
+        run(400);
+        shot("set2");
+        win.dispatch_event(WindowEvent::PointerScrolled { position: slint::LogicalPosition::new(590.0, 300.0), delta_x: 0.0, delta_y: -600.0 });
+        run(600);
+        shot("set3");
+        // Tắt sóng thì thanh thẳng và đứng yên dù đang phát
+        app.set_wavy(false);
+        run(800);
+        let a = bar();
+        run(300);
+        assert!(a == bar());
+        app.set_wavy(true);
+        run(800);
+        let a = bar();
+        run(200);
+        assert!(a != bar());
+    }
 }

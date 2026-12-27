@@ -15,6 +15,8 @@
 - **Gỡ bài** khỏi playlist, khỏi "Nghe lại", hoặc gỡ ngay bài đang phát bằng nút thùng rác trên thanh phát. Có 10 giây để hoàn tác.
 - **Tua** bằng cách bấm hoặc kéo thanh tiến trình, chỉnh **âm lượng**.
 - **Xem video**: bấm nút "Xem video" để xem hình ngay trong app, dùng Windows Media Foundation có sẵn trong Windows. Không cần cài VLC.
+- **Cài đặt**: độ phân giải video tối đa (360p đến 1080p), chỉnh âm trầm, giữa, cao với 5 kiểu có sẵn, cân bằng âm lượng giữa các bài.
+- **Thanh thời gian gợn sóng** khi đang phát, tắt được trong Cài đặt. Tự nghỉ khi thu nhỏ hoặc chơi game toàn màn hình.
 - **Ảnh bìa** được tải khi cần, thu nhỏ đúng cỡ, và lấy màu chủ đạo làm nền.
 - Dữ liệu (playlist, số lần nghe, vị trí nghe dở, âm lượng) lưu trong `library.json` ở cùng thư mục với file exe.
 
@@ -34,7 +36,12 @@ Khi đang xem video: `Space` phát / dừng, `F` hoặc bấm đúp để xem to
 
 ## Tải về dùng ngay
 
-Vào mục **Releases**, tải file zip, giải nén vào một thư mục ghi được (ví dụ `C:\UTubeRust`, không phải `Program Files`) rồi mở `utube-rust.exe`. Lần đầu mở, app tự tải yt-dlp và Deno.
+Vào mục **Releases** rồi chọn một trong hai:
+
+- **`UTubeRust-Setup-….exe`**: bộ cài, không cần quyền quản trị. Có biểu tượng trong Start và gỡ được trong Settings. Cài đè bản mới thì thư viện vẫn còn.
+- **File zip**: bản không cần cài. Giải nén vào một thư mục ghi được (không phải `Program Files`) rồi mở `utube-rust.exe`.
+
+Lần đầu mở, app tự tải yt-dlp và Deno.
 
 File exe chưa có chữ ký số nên Windows SmartScreen có thể hiện cảnh báo.
 
@@ -47,6 +54,8 @@ cargo build --release
 ```
 
 File chạy nằm ở `target\release\utube-rust.exe`.
+
+Tạo bộ cài bằng [Inno Setup](https://jrsoftware.org/isinfo.php): `ISCC.exe installer\setup.iss`, kết quả nằm trong `dist`.
 
 Lưu ý: đường dẫn thư mục dự án quá dài sẽ làm linker MSVC báo lỗi. Hãy đặt mã nguồn ở một thư mục ngắn, ví dụ `C:\src\utube-rust`.
 
