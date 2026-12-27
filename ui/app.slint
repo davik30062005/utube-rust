@@ -202,7 +202,9 @@ export component App inherits Window {
     icon: root.logo-big;
     preferred-width: 1200px; preferred-height: 740px;
     min-width: 760px; min-height: 480px;
-    background: C.bg;
+    // Hai màu mắt không phân biệt được: đổi qua lại thì cả cửa sổ được vẽ mới
+    in-out property <bool> fresh;
+    background: fresh ? #0d0b0d : C.bg;
     default-font-family: "Segoe UI";
     default-font-size: 14px;
 

@@ -761,13 +761,30 @@ fn main() {
     app.on_remove_track(|i, id| with(|p| p.remove_track(i as usize, &id)));
     app.on_remove_current(|| with(Player::remove_current));
     app.on_undo(|| with(Player::undo));
-    // Thu nhỏ hoặc đang có game toàn màn hình thì ngừng vẽ thanh sóng
+    // Thu nhỏ hoặc đang có game toàn màn hình thì ngừng vẽ thanh sóng.
+    // Lúc game chiếm màn hình, Windows có thể bỏ mất vài lần vẽ mà không báo, để lại vệt cũ vì app chỉ vẽ lại phần
+    // thay đổi. Vì vậy vẽ mới cả cửa sổ khi người dùng quay lại, và thỉnh thoảng trong lúc đang phát.
     let (weak, look) = (app.as_weak(), slint::Timer::default());
+    let (mut was, mut wait) = ((false, false), 0);
     look.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || if let Some(a) = weak.upgrade() {
         let mut state = 0;
         unsafe { windows_sys::Win32::UI::Shell::SHQueryUserNotificationState(&mut state); }
         let game = matches!(state, windows_sys::Win32::UI::Shell::QUNS_BUSY | windows_sys::Win32::UI::Shell::QUNS_RUNNING_D3D_FULL_SCREEN);
-        a.set_lively(!game && !a.window().is_minimized());
+        let hidden = a.window().is_minimized();
+        a.set_lively(!game && !hidden);
+        let front = unsafe {
+            let mut pid = 0;
+            windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow(), &mut pid);
+            pid == windows_sys::Win32::System::Threading::GetCurrentProcessId()
+        };
+        wait += 1;
+        let back = (front && !was.0) || (!game && was.1);
+        was = (front, game);
+        if back { wait = 100; }
+        if hidden || !(back || a.get_playing() && wait >= if game { 15 } else { 5 }) { return }
+        // Vừa quay lại thì một giây sau vẽ thêm lần nữa, phòng khi màn hình còn đang chuyển
+        wait = if back { 4 } else { 0 };
+        a.set_fresh(!a.get_fresh());
     });
     app.on_play_track(|i| with(|p| { let q = p.visible(); p.start(q, i as usize); p.source = p.shown_list() }));
     app.on_play_home(|i| with(|p| { let q = p.lib.most_played(); p.start(q, i as usize) }));
@@ -883,11 +900,20 @@ mod tests {
         win.set_size(slint::PhysicalSize::new(W, H));
         app.show().unwrap();
         let buf = RefCell::new(vec![slint::Rgb8Pixel::default(); (W * H) as usize]);
-        let run = |ms: u64| for _ in 0..ms.div_ceil(33) {
-            CLOCK.set(CLOCK.get() + 33);
+        let step = |ms: u64| {
+            CLOCK.set(CLOCK.get() + ms);
             slint::platform::update_timers_and_animations();
             win.draw_if_needed(|r| { r.render(&mut buf.borrow_mut(), W as usize); });
         };
+        let area = |f: &dyn Fn()| { // số điểm ảnh được vẽ lại sau khi làm f
+            step(33);
+            f();
+            slint::platform::update_timers_and_animations();
+            let mut n = 0;
+            win.draw_if_needed(|r| { let s = r.render(&mut buf.borrow_mut(), W as usize).bounding_box_size(); n = s.width * s.height; });
+            n
+        };
+        let run = |ms: u64| for _ in 0..ms.div_ceil(33) { step(33); };
         let shot = |name: &str| if let Ok(d) = std::env::var("SHOTS") {
             let b: Vec<u8> = buf.borrow().iter().flat_map(|p| [p.r, p.g, p.b]).collect();
             image::codecs::jpeg::JpegEncoder::new_with_quality(std::fs::File::create(format!("{d}/{name}.jpg")).unwrap(), 92).encode(&b, W, H, image::ExtendedColorType::Rgb8).unwrap();
@@ -938,6 +964,54 @@ mod tests {
         run(300);
         assert!(a == bar(), "không ai nhìn thì không vẽ");
         app.set_lively(true);
+
+        // Làm mới phải vẽ lại toàn bộ cửa sổ, đổi giờ thì chỉ một góc
+        app.set_playing(false);
+        run(800);
+        let (t, all) = (Instant::now(), area(&|| app.set_fresh(true)));
+        println!("vẽ mới cả cửa sổ: {:?}", t.elapsed());
+        assert_eq!(all, W * H);
+        assert_eq!(area(&|| ()), 0);
+        assert!(area(&|| app.set_progress(0.51)) < W * H / 20);
+        app.set_playing(true);
+        // Kéo, tua, đổi bài lung tung: phần vẽ lại phải giống hệt khi vẽ mới toàn bộ, không sót vệt cũ
+        let mut seed = 7u64;
+        let mut rnd = move |n: u64| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed % n };
+        let mut bad = vec![];
+        app.global::<Media>().on_tint(|id, _| { let h = id.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32 * 977)); slint::Color::from_rgb_u8(h as u8 / 2, (h >> 8) as u8 / 2, (h >> 16) as u8 / 2) });
+        for round in 0..25 {
+            let mut done = vec![];
+            for _ in 0..1 + rnd(5) {
+                let (what, x) = (rnd(12), 430.0 + rnd(430) as f32);
+                let position = slint::LogicalPosition::new(x, 715.0);
+                done.push((what, x as i32));
+                match what {
+                    0 => win.dispatch_event(WindowEvent::PointerMoved { position }),
+                    1 => { win.dispatch_event(WindowEvent::PointerMoved { position }); win.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left }) }
+                    2 => win.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left }),
+                    3 => win.dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(600.0, 300.0) }),
+                    4 => app.set_playing(rnd(2) == 0),
+                    5 => app.set_now_title(format!("Bài {}", rnd(99)).into()),
+                    // Sang bài khác: tên, màu nền, giờ, thanh thời gian cùng đổi
+                    6 | 7 | 8 => { let n = rnd(99); app.set_now_id(format!("b{n}").into()); app.set_now_title(format!("Bài {n}").into()); app.set_now_artist(format!("Ca sĩ {n}").into()); app.set_now_pos(format!("0:{n:02}").into()); app.set_progress(0.0); }
+                    _ => app.set_progress(rnd(1000) as f32 / 1000.0),
+                }
+                for _ in 0..rnd(6) { step(1 + rnd(40)); }
+            }
+            step(5);
+            let part = buf.borrow().clone();
+            if round == 0 { shot("part"); }
+            win.set_size(slint::PhysicalSize::new(W, H - 3)); step(0);
+            win.set_size(slint::PhysicalSize::new(W, H)); step(0);
+            let n = part.iter().zip(buf.borrow().iter()).filter(|(a, b)| a != b).count();
+            if n > 0 { bad.push((round, n, done)); }
+        }
+        for b in bad.iter().take(8) { println!("sót {b:?}"); }
+        assert!(bad.is_empty(), "{} lượt còn vệt cũ", bad.len());
+        win.dispatch_event(WindowEvent::PointerReleased { position: slint::LogicalPosition::new(600.0, 300.0), button: PointerEventButton::Left });
+        app.set_playing(true);
+        app.set_now_id("x".into());
+        app.set_progress(0.5);
 
         app.invoke_pick(-4);
         run(800);
