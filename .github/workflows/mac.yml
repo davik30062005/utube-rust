@@ -5,6 +5,10 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      release:
+        description: "Đính kèm dmg vào bản phát hành đã có, ví dụ v0.2.2 (để trống: chỉ build)"
+        default: ""
 
 # Đẩy bản mới thì bỏ lần chạy cũ của cùng nhánh
 concurrency:
@@ -79,3 +83,22 @@ jobs:
           name: dmg
           path: dist/*.dmg
           if-no-files-found: error
+
+  # Chỉ chạy khi có người bấm Run workflow và ghi tên bản phát hành
+  release:
+    if: github.event_name == 'workflow_dispatch' && inputs.release != ''
+    needs: [test, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: dmg
+      - name: Đính kèm vào bản phát hành
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release }}
+        run: |
+          sha256sum *.dmg
+          gh release upload "$TAG" *.dmg --repo "$GITHUB_REPOSITORY"
