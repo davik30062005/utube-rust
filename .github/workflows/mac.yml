@@ -6,6 +6,11 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# Đẩy bản mới thì bỏ lần chạy cũ của cùng nhánh
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
