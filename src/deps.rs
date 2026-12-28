@@ -3,26 +3,31 @@ use crate::yt::app_dir;
 use sha2::{Digest, Sha256};
 use std::{fs, io::{self, Read, Write}, path::{Path, PathBuf}, time::Duration};
 
-const YTDLP: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
-const DENO: &str = "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip";
-const DENO_ZIP: &str = "deno-x86_64-pc-windows-msvc.zip";
+/// Tên file trong thư mục app
+pub const YTDLP: &str = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
+pub const DENO: &str = if cfg!(windows) { "deno.exe" } else { "deno" };
 
-/// Thiếu yt-dlp.exe hoặc deno.exe cạnh app
+const YTDLP_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
+const YTDLP_FILE: &str = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp_macos" }; // tên trên trang phát hành
+const DENO_URL: &str = "https://github.com/denoland/deno/releases/latest/download";
+const DENO_ZIP: &str = if cfg!(windows) { "deno-x86_64-pc-windows-msvc.zip" } else if cfg!(target_arch = "aarch64") { "deno-aarch64-apple-darwin.zip" } else { "deno-x86_64-apple-darwin.zip" };
+
+/// Thiếu yt-dlp hoặc deno trong thư mục app
 pub fn missing() -> bool {
     let d = app_dir();
-    !d.join("yt-dlp.exe").exists() || !d.join("deno.exe").exists()
+    !d.join(YTDLP).exists() || !d.join(DENO).exists()
 }
 
 /// Tải những tệp còn thiếu. Chạy blocking, gọi từ luồng nền.
 pub fn install(progress: impl Fn(String)) -> Result<(), String> {
     let dir = app_dir();
     let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(15)).timeout_read(Duration::from_secs(30)).build();
-    if !dir.join("yt-dlp.exe").exists() {
-        let part = fetch(&agent, &format!("{YTDLP}/yt-dlp.exe"), &format!("{YTDLP}/SHA2-256SUMS"), "yt-dlp.exe", &dir, "yt-dlp", &progress)?;
-        place(&part, &dir.join("yt-dlp.exe"))?;
+    if !dir.join(YTDLP).exists() {
+        let part = fetch(&agent, &format!("{YTDLP_URL}/{YTDLP_FILE}"), &format!("{YTDLP_URL}/SHA2-256SUMS"), YTDLP_FILE, &dir, "yt-dlp", &progress)?;
+        place(&part, &dir.join(YTDLP))?;
     }
-    if !dir.join("deno.exe").exists() {
-        let zip = fetch(&agent, DENO, &format!("{DENO}.sha256sum"), DENO_ZIP, &dir, "deno", &progress)?;
+    if !dir.join(DENO).exists() {
+        let zip = fetch(&agent, &format!("{DENO_URL}/{DENO_ZIP}"), &format!("{DENO_URL}/{DENO_ZIP}.sha256sum"), DENO_ZIP, &dir, "deno", &progress)?;
         let r = extract_deno(&zip, &dir, &progress);
         let _ = fs::remove_file(&zip);
         r?;
@@ -94,21 +99,23 @@ pub(crate) fn sum_for(text: &str, file: &str) -> Option<String> {
 }
 
 fn place(part: &Path, dest: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    { use std::os::unix::fs::PermissionsExt; fs::set_permissions(part, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?; }
     fs::rename(part, dest).map_err(|e| { let _ = fs::remove_file(part); format!("Không lưu được {}: {e}", dest.display()) })
 }
 
-/// Lấy deno.exe ra khỏi gói zip đã kiểm tra mã
+/// Lấy deno ra khỏi gói zip đã kiểm tra mã
 fn extract_deno(zip: &Path, dir: &Path, progress: &dyn Fn(String)) -> Result<(), String> {
     progress("Đang giải nén deno…".into());
-    let part = dir.join("deno.exe.part");
+    let part = dir.join(format!("{DENO}.part"));
     let r = (|| -> Result<(), String> {
         let mut ar = zip::ZipArchive::new(fs::File::open(zip).map_err(|e| e.to_string())?).map_err(|e| format!("Gói deno lỗi: {e}"))?;
-        let mut src = ar.by_name("deno.exe").map_err(|e| format!("Không thấy deno.exe trong gói: {e}"))?;
+        let mut src = ar.by_name(DENO).map_err(|e| format!("Không thấy {DENO} trong gói: {e}"))?;
         io::copy(&mut src, &mut fs::File::create(&part).map_err(|e| e.to_string())?).map_err(|e| format!("Giải nén deno lỗi: {e}"))?;
         Ok(())
     })();
     if r.is_err() { let _ = fs::remove_file(&part); return r }
-    place(&part, &dir.join("deno.exe"))
+    place(&part, &dir.join(DENO))
 }
 
 #[cfg(test)]

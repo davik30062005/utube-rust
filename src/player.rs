@@ -2,6 +2,7 @@
 use crate::stream::HttpSource;
 use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source};
 use std::{f32::consts::FRAC_PI_2, sync::{atomic::{AtomicBool, Ordering::Relaxed}, mpsc::{self, RecvTimeoutError, Sender}, Arc, Mutex}, time::{Duration, Instant}};
+#[cfg(windows)]
 use windows::Win32::{Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator}, System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_APARTMENTTHREADED}};
 
 /// Play(mã lượt phát, nguồn, bắt đầu từ giây, số giây mix với bài đang phát)
@@ -32,8 +33,15 @@ impl Speaker {
 #[cfg(not(test))]
 fn first() -> Result<OutputStreamBuilder, rodio::StreamError> { OutputStreamBuilder::from_default_device() }
 
+/// Tên loa mặc định hiện tại của macOS
+#[cfg(target_os = "macos")]
+fn system_default() -> Option<String> {
+    use rodio::cpal::traits::{DeviceTrait, HostTrait};
+    rodio::cpal::default_host().default_output_device()?.name().ok()
+}
 /// Mã loa mặc định hiện tại của Windows
-fn windows_default() -> Option<String> {
+#[cfg(windows)]
+fn system_default() -> Option<String> {
     thread_local! { static E: Option<IMMDeviceEnumerator> = unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()
@@ -46,7 +54,7 @@ fn windows_default() -> Option<String> {
     })
 }
 #[cfg(not(test))]
-use windows_default as default_id;
+use system_default as default_id;
 #[cfg(test)]
 use tests::{default_id, first};
 
@@ -98,7 +106,7 @@ mod tests {
     /// Cần mạng và ít nhất hai loa. Tắt tiếng.
     #[test] #[ignore]
     fn follows_speaker() {
-        println!("loa mặc định: {:?}", windows_default().is_some());
+        println!("loa mặc định: {:?}", system_default().is_some());
         let names: Vec<_> = devices().iter().filter_map(|d| d.name().ok()).collect();
         println!("{names:?}");
         assert!(names.len() > 1);
