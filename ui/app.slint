@@ -1,4 +1,8 @@
 import { ListView, ScrollView } from "std-widgets.slint";
+import "icons.ttf"; // cho máy không có Segoe Fluent Icons, xem ui/icons.txt
+
+// Phông biểu tượng. Mã ký tự giống nhau ở mọi phông dùng được.
+export global Fonts { in property <string> icons: "Segoe Fluent Icons"; }
 
 export struct ListItem { title: string, sub: string, cover: string, removable: bool }
 export struct TrackItem { id: string, title: string, artist: string, time: string }
@@ -27,7 +31,7 @@ component Art inherits Rectangle {
     width: size * 1px; height: size * 1px;
     border-radius: size > 100 ? 10px : 6px;
     background: @linear-gradient(135deg, #3b3034 0%, #1f191c 100%);
-    Text { text: "\u{e8d6}"; font-family: "Segoe Fluent Icons"; font-size: root.size * 0.36px; color: #6d5d62; }
+    Text { text: "\u{e8d6}"; font-family: Fonts.icons; font-size: root.size * 0.36px; color: #6d5d62; }
     if root.cover != "": Image { width: 100%; height: 100%; source: Media.art(root.cover, root.size, Media.rev); }
 }
 
@@ -44,7 +48,7 @@ component Icon inherits Rectangle {
     accessible-role: button; accessible-label: label;
     accessible-action-default => { root.clicked(); }
     Text {
-        text: glyph; font-family: "Segoe Fluent Icons"; font-size: size * (ta.pressed ? 0.85 : 1); color: on ? C.rust : ta.has-hover ? C.text : #d8ccc8;
+        text: glyph; font-family: Fonts.icons; font-size: size * (ta.pressed ? 0.85 : 1); color: on ? C.rust : ta.has-hover ? C.text : #d8ccc8;
         animate font-size { duration: 110ms; easing: ease-out; }
         animate color { duration: 150ms; }
     }
@@ -67,7 +71,7 @@ component PlayButton inherits Rectangle {
     }
     accessible-role: button; accessible-label: "Phát / Dừng";
     accessible-action-default => { root.clicked(); }
-    Text { text: playing ? "\u{f8ae}" : "\u{f5b0}"; font-family: "Segoe Fluent Icons"; font-size: d * 0.42; color: C.deep; }
+    Text { text: playing ? "\u{f8ae}" : "\u{f5b0}"; font-family: Fonts.icons; font-size: d * 0.42; color: C.deep; }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
@@ -116,7 +120,7 @@ component NavRow inherits Rectangle {
     accessible-action-default => { root.clicked(); }
     HorizontalLayout {
         padding-left: 12px; spacing: 14px;
-        Text { text: glyph; font-family: "Segoe Fluent Icons"; font-size: 17px; color: on ? C.rust : C.muted; vertical-alignment: center; }
+        Text { text: glyph; font-family: Fonts.icons; font-size: 17px; color: on ? C.rust : C.muted; vertical-alignment: center; }
         Text { text: root.text; color: on ? C.text : C.muted; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
     }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
@@ -205,7 +209,8 @@ export component App inherits Window {
     // Hai màu mắt không phân biệt được: đổi qua lại thì cả cửa sổ được vẽ mới
     in-out property <bool> fresh;
     background: fresh ? #0d0b0d : C.bg;
-    default-font-family: "Segoe UI";
+    in property <string> ui-font: "Segoe UI";
+    default-font-family: root.ui-font;
     default-font-size: 14px;
 
     in property <image> logo;
@@ -359,7 +364,7 @@ export component App inherits Window {
                             border-color: input.has-focus ? C.rust : #ffffff20;
                             HorizontalLayout {
                                 padding-left: 16px; padding-right: 4px; spacing: 10px;
-                                Text { text: "\u{e721}"; font-family: "Segoe Fluent Icons"; color: C.muted; vertical-alignment: center; }
+                                Text { text: "\u{e721}"; font-family: Fonts.icons; color: C.muted; vertical-alignment: center; }
                                 Rectangle {
                                     horizontal-stretch: 1; clip: true;
                                     if input.text == "": Text { x: 0; width: 100%; height: 100%; text: "Tìm nhạc, video, hoặc dán link YouTube"; color: C.muted; vertical-alignment: center; overflow: elide; }
@@ -438,7 +443,7 @@ export component App inherits Window {
                                     accessible-role: button; accessible-label: g.name;
                                     accessible-action-default => { root.submit(g.q); }
                                     Text { x: 16px; y: 14px; text: g.name; color: white; font-size: 17px; font-weight: 700; }
-                                    Text { x: parent.width - 48px; y: 36px; text: "\u{e8d6}"; font-family: "Segoe Fluent Icons"; font-size: 32px; color: #ffffff50; }
+                                    Text { x: parent.width - 48px; y: 36px; text: "\u{e8d6}"; font-family: Fonts.icons; font-size: 32px; color: #ffffff50; }
                                     gt := TouchArea { mouse-cursor: pointer; clicked => { root.submit(g.q); } }
                                 }
                             }
@@ -524,7 +529,7 @@ export component App inherits Window {
                                             width: 32px;
                                             if i == root.current: Bars { run: root.playing; }
                                             if i != root.current && !hot: Text { text: i + 1; color: C.muted; }
-                                            if i != root.current && hot: Text { text: "\u{f5b0}"; font-family: "Segoe Fluent Icons"; font-size: 13px; color: C.text; }
+                                            if i != root.current && hot: Text { text: "\u{f5b0}"; font-family: Fonts.icons; font-size: 13px; color: C.text; }
                                         }
                                         Art { size: 44; cover: t.id; }
                                         VerticalLayout {
@@ -659,7 +664,7 @@ export component App inherits Window {
                 if root.can-undo && root.watching: VerticalLayout { alignment: center; Icon { glyph: "\u{e7a7}"; size: 15px; label: "Hoàn tác"; clicked => { root.undo(); } } }
                 if root.now-id != "": VerticalLayout { alignment: center; Icon { glyph: "\u{e74d}"; size: 15px; label: "Gỡ bài đang phát"; clicked => { root.remove-current(); } } }
                 VerticalLayout { alignment: center; if root.now-id != "": Icon { glyph: "\u{e714}"; size: 17px; label: "Xem video"; on: root.watching; clicked => { root.watch(); } } }
-                Text { text: root.volume == 0 ? "\u{e74f}" : "\u{e767}"; font-family: "Segoe Fluent Icons"; font-size: 16px; color: C.muted; vertical-alignment: center; }
+                Text { text: root.volume == 0 ? "\u{e74f}" : "\u{e767}"; font-family: Fonts.icons; font-size: 16px; color: C.muted; vertical-alignment: center; }
                 VerticalLayout { alignment: center; width: min(130px, root.width * 0.14) - (root.can-undo && root.watching ? 44px : 0px);
                     Rectangle {
                         height: 20px;
@@ -680,7 +685,7 @@ export component App inherits Window {
         }
     }
 
-    // ======== Xem video: hình do Windows vẽ đè lên ô "stage" ========
+    // ======== Xem video: hình do hệ điều hành vẽ đè lên ô "stage" ========
     theater := Rectangle {
         property <float> seen: root.watching ? 1 : 0;
         animate seen { duration: 200ms; easing: ease-out; }

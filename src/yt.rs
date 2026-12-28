@@ -1,7 +1,7 @@
 //! Hỏi YouTube qua yt-dlp. Nó chỉ chạy vài giây mỗi lần rồi thoát.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, io::{BufRead, BufReader, Read}, os::windows::process::CommandExt, path::PathBuf, process::{Command, Stdio}, sync::{atomic::{AtomicU32, Ordering}, Arc, Mutex}, time::{Duration, SystemTime, UNIX_EPOCH}};
+use std::{collections::BTreeMap, io::{BufRead, BufReader, Read}, process::{Command, Stdio}, sync::{atomic::{AtomicU32, Ordering}, Arc, Mutex}, time::{Duration, SystemTime, UNIX_EPOCH}};
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 pub struct Track { pub id: String, pub title: String, pub artist: String, pub secs: u32 }
@@ -29,15 +29,16 @@ impl Audio {
 #[derive(PartialEq, Debug)]
 pub enum Input { Search(String), Video(String), List(String), Channel(String) }
 
-pub fn app_dir() -> PathBuf { std::env::current_exe().unwrap().parent().unwrap().to_path_buf() }
+pub use crate::sys::data_dir as app_dir;
 
 fn command() -> Command {
     let d = app_dir();
-    let mut c = Command::new(d.join("yt-dlp.exe"));
+    let mut c = Command::new(d.join(crate::deps::YTDLP));
     c.args(["--ignore-config", "--no-warnings", "--socket-timeout", "15", "--js-runtimes"])
-        .arg(format!("deno:{}", d.join("deno.exe").display()))
-        .stdin(Stdio::null())
-        .creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        .arg(format!("deno:{}", d.join(crate::deps::DENO).display()))
+        .stdin(Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // CREATE_NO_WINDOW
     c
 }
 

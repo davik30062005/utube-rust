@@ -1,4 +1,4 @@
-//! Playlist và số lần nghe, lưu trong library.json cạnh file exe.
+//! Playlist và số lần nghe, lưu trong library.json trong thư mục dữ liệu của app.
 use crate::yt::{app_dir, Track};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fs, io::Write};

@@ -1,5 +1,8 @@
 #![windows_subsystem = "windows"]
-mod art; mod deps; mod hotkeys; mod logo; mod player; mod store; mod stream; mod tone; mod video; mod yt;
+mod art; mod deps; mod logo; mod player; mod store; mod stream; mod sys; mod tone; mod yt;
+#[cfg_attr(target_os = "macos", path = "hotkeys_mac.rs")] mod hotkeys;
+#[cfg_attr(target_os = "macos", path = "video_mac.rs")] mod video;
+#[cfg(target_os = "macos")] mod mp4;
 
 use player::{Cmd, Event};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -30,6 +33,8 @@ struct Player {
     seeking: Option<f32>, stopped: bool, retried: Option<(String, f32)>, // bài đã nối lại một lần, và ở giây nào
     cued: Option<(String, stream::HttpSource)>, seed: u64, pos: f32, saved: f32,
     watching: bool, video: Option<Show>, timer: slint::Timer, seek_timer: slint::Timer, hint_timer: slint::Timer,
+    #[cfg(target_os = "macos")]
+    told: Option<(String, bool, f64, Instant)>, // bài, đang phát hay không, giây thứ mấy, báo lúc nào
     heard: Instant, hold: Option<Instant>, // lúc nhận vị trí gần nhất; tiếng đang chờ hình từ lúc nào
 }
 
@@ -284,6 +289,23 @@ impl Player {
         self.sync_video();
         self.ui.set_playing(self.playing);
     }
+    /// Báo bài đang phát cho macOS mỗi khi có gì đổi
+    #[cfg(target_os = "macos")]
+    fn tell(&mut self) {
+        let Some(t) = self.queue.get(self.at) else { return };
+        let (at, playing) = (self.clock() as f64, self.playing);
+        // Vị trí mà macOS đang tự tính ra từ lần báo trước
+        let same = self.told.as_ref().is_some_and(|(id, p, s, when)| *id == t.id && *p == playing && (s + if playing { when.elapsed().as_secs_f64() } else { 0.0 } - at).abs() < 3.0);
+        if same { return }
+        hotkeys::now_playing(&t.title, &t.artist, t.secs as f64, at, playing);
+        self.told = Some((t.id.clone(), playing, at, Instant::now()));
+    }
+    /// Lưu mọi thứ trước khi thoát
+    fn finish(&mut self) {
+        self.drop_video();
+        if self.queue.get(self.at).is_some_and(|t| t.secs >= LONG && self.pos + 60.0 < t.secs as f32) { let id = self.queue[self.at].id.clone(); self.lib.resume.insert(id, self.pos); }
+        self.save()
+    }
     // ---- Xem hình ----
     fn watch(&mut self) {
         if self.watching { return self.unwatch() }
@@ -300,9 +322,7 @@ impl Player {
         self.ui.set_watching(false);
         self.set_full(false);
         // Trình điều khiển card đồ hoạ còn giữ vài chục MB: trả RAM lại cho Windows
-        slint::Timer::single_shot(Duration::from_secs(1), || unsafe {
-            windows_sys::Win32::System::ProcessStatus::EmptyWorkingSet(windows_sys::Win32::System::Threading::GetCurrentProcess());
-        });
+        slint::Timer::single_shot(Duration::from_secs(1), sys::trim_memory);
     }
     fn set_full(&mut self, on: bool) {
         if self.ui.get_full() != on { self.ui.set_full(on); self.ui.window().set_fullscreen(on); }
@@ -340,12 +360,13 @@ impl Player {
         // Mở hình mất khoảng nửa giây: nhắm trước chỗ tiếng sẽ tới
         self.open_part(self.clock() + if self.playing { 1.0 } else { 0.0 });
     }
-    /// Chỉ đưa cho Windows phần file từ giây `s`: nó không đọc mục lục, tua xa là phải dò từ đầu
+    /// Chỉ đưa cho bộ phát hình phần file từ giây `s`: nó không đọc mục lục, tua xa là phải dò từ đầu
     fn open_part(&mut self, s: f32) {
+        let window = sys::main_window(self.ui.window());
         let Some(show) = &mut self.video else { return };
         let v = show.src.at(s).ok_or("Video này không có mục lục để tua".to_string()).and_then(|(part, _)| {
             let len = part.len();
-            video::Video::new(main_window(), part, len, s as f64, false)
+            video::Video::new(window, part, len, s as f64, false)
         });
         match v { Ok(v) => show.next = Some((v, s)), Err(e) => self.video_failed(e) }
     }
@@ -662,11 +683,6 @@ fn listen(id: &str) -> Result<stream::HttpSource, String> {
     open().or_else(|e| if yt::forget(id) { open() } else { Err(e) })
 }
 
-fn main_window() -> isize {
-    let title: Vec<u16> = "UTube Rust\0".encode_utf16().collect();
-    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW(std::ptr::null(), title.as_ptr()) as isize }
-}
-
 /// Lần đầu mở app: tải yt-dlp và Deno từ trang GitHub chính thức
 fn setup() {
     if !deps::missing() { return }
@@ -678,6 +694,33 @@ fn setup() {
             Err(e) => { p.ui.set_setup(e.into()); p.ui.set_setup_failed(true); }
         });
     });
+}
+
+/// `utube-rust --check-video <file.mp4>`: phát một file hình có sẵn trong cửa sổ app rồi tự thoát, để thử không cần mạng.
+#[cfg(target_os = "macos")]
+fn check_video(file: String) {
+    with(|p| { p.ui.set_setup("".into()); p.ui.set_watching(true); });
+    let (timer, t0, mut v) = (Box::leak(Box::new(slint::Timer::default())), Instant::now(), None);
+    timer.start(slint::TimerMode::Repeated, Duration::from_millis(20), move || with(|p| {
+        let (t, w) = (t0.elapsed().as_secs_f64(), p.ui.window());
+        if t < 2.0 { return }
+        let v = v.get_or_insert_with(|| video::Video::new(sys::main_window(w), std::fs::File::open(&file).unwrap(), 0, 3.0, false).unwrap());
+        let ready = v.ready();
+        let [x, y, w, h] = [p.ui.get_stage_x(), p.ui.get_stage_y(), p.ui.get_stage_w(), p.ui.get_stage_h()].map(|x| (x * w.scale_factor()).round() as i32);
+        v.place(x, y, w, h);
+        if t > 4.0 && t < 8.0 { v.sync(t - 1.0, true); }
+        if t >= 8.0 {
+            println!("sẵn sàng: {ready}, lỗi: {:?}, giây {:.2}", v.error(), v.time());
+            std::process::exit(!(ready && v.error().is_none() && (6.5..7.5).contains(&v.time())) as i32);
+        }
+    }));
+}
+
+/// macOS không có phông chữ và phông biểu tượng của Windows
+#[cfg(target_os = "macos")]
+fn look_native(app: &App) {
+    app.set_ui_font("".into());
+    app.global::<Fonts>().set_icons("UTube Icons".into());
 }
 
 fn picture(size: u32) -> slint::Image {
@@ -723,18 +766,6 @@ fn check(arg: &str) -> Result<(), String> {
     Err("không phát được trong 40 giây".into())
 }
 
-fn already_open() -> bool {
-    use windows_sys::Win32::{Foundation::*, System::Threading::CreateMutexW, UI::WindowsAndMessaging::*};
-    let w = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    unsafe {
-        CreateMutexW(std::ptr::null(), 0, w("UTubeRust-single").as_ptr());
-        if GetLastError() != ERROR_ALREADY_EXISTS { return false }
-        let h = FindWindowW(std::ptr::null(), w("UTube Rust").as_ptr());
-        if !h.is_null() { ShowWindow(h, SW_RESTORE); SetForegroundWindow(h); }
-        true
-    }
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).is_some_and(|a| a == "--check") {
@@ -742,7 +773,7 @@ fn main() {
         if let Err(e) = &r { println!("FAILED: {e}"); }
         std::process::exit(r.is_err() as i32);
     }
-    if already_open() { return }
+    if sys::already_open() { return }
 
     let app = App::new().expect("không tạo được cửa sổ");
     let tx = player::spawn(|e| ui(move |p| p.event(e)));
@@ -751,9 +782,11 @@ fn main() {
     for l in lib.playlists.iter_mut().filter(|l| l.synced == 0) { if let Ok(Input::List(u)) = yt::parse(&l.url) { l.url = u; } }
     app.set_logo(picture((30.0 * app.window().scale_factor()).round() as u32));
     app.set_logo_big(picture(64));
+    #[cfg(target_os = "macos")]
+    look_native(&app);
     app.set_shuffle(lib.shuffle);
     app.set_now_title("Chưa phát bài nào".into());
-    app.set_now_artist("Ctrl+Alt+P phát/dừng, Ctrl+Alt+←/→ chuyển bài, Ctrl+Alt+↑/↓ âm lượng".into());
+    app.set_now_artist(sys::KEYS.into());
 
     app.on_submit(|t| with(|p| p.submit(t.into())));
     app.on_pick(|i| with(|p| p.pick(i)));
@@ -767,16 +800,11 @@ fn main() {
     let (weak, look) = (app.as_weak(), slint::Timer::default());
     let (mut was, mut wait) = ((false, false), 0);
     look.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || if let Some(a) = weak.upgrade() {
-        let mut state = 0;
-        unsafe { windows_sys::Win32::UI::Shell::SHQueryUserNotificationState(&mut state); }
-        let game = matches!(state, windows_sys::Win32::UI::Shell::QUNS_BUSY | windows_sys::Win32::UI::Shell::QUNS_RUNNING_D3D_FULL_SCREEN);
-        let hidden = a.window().is_minimized();
+        let sys::Look { front, game, hidden } = sys::look(a.window());
         a.set_lively(!game && !hidden);
-        let front = unsafe {
-            let mut pid = 0;
-            windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow(), &mut pid);
-            pid == windows_sys::Win32::System::Threading::GetCurrentProcessId()
-        };
+        #[cfg(target_os = "macos")]
+        with(Player::tell);
+        if !cfg!(windows) { return } // macOS giữ nguyên những gì đã vẽ
         wait += 1;
         let back = (front && !was.0) || (!game && was.1);
         was = (front, game);
@@ -843,14 +871,15 @@ fn main() {
     }));
     hotkeys::spawn(|k| ui(move |p| match k {
         hotkeys::Key::Toggle => p.toggle(),
+        #[cfg(target_os = "macos")]
+        hotkeys::Key::Play | hotkeys::Key::Pause => if p.playing != matches!(k, hotkeys::Key::Play) { p.toggle() },
         hotkeys::Key::Next => p.next(),
         hotkeys::Key::Prev => p.prev(),
         hotkeys::Key::Up => { let v = p.lib.volume; p.set_volume(v + 5.0) }
         hotkeys::Key::Down => { let v = p.lib.volume; p.set_volume(v - 5.0) }
     }));
 
-    let hour = unsafe { let mut t = std::mem::zeroed(); windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t); t.wHour };
-    app.set_greeting(match hour { 5..=10 => "Chào buổi sáng", 11..=12 => "Chào buổi trưa", 13..=17 => "Chào buổi chiều", _ => "Chào buổi tối" }.into());
+    app.set_greeting(match sys::hour() { 5..=10 => "Chào buổi sáng", 11..=12 => "Chào buổi trưa", 13..=17 => "Chào buổi chiều", _ => "Chào buổi tối" }.into());
     art::install(&app);
     let view = View::Home;
     let mut p = Player {
@@ -858,6 +887,8 @@ fn main() {
         ui: app.clone_strong(), lib, tx, view, queue: vec![], at: 0, upcoming: 0, history: vec![],
         removed: None, undo_timer: slint::Timer::default(), source: None, gone: None,
         gen: 0, reopened: 0, playing: false, counted: false, fails: 0, prefetching: false, seeking: None, stopped: false, retried: None, cued: None, seed: now() | 1, pos: 0.0, saved: 0.0,
+        #[cfg(target_os = "macos")]
+        told: None,
         watching: false, video: None, timer: slint::Timer::default(), seek_timer: slint::Timer::default(), hint_timer: slint::Timer::default(), heard: Instant::now(), hold: None,
     };
     let v = p.lib.volume;
@@ -867,12 +898,11 @@ fn main() {
     setup();
     // Tỉ lệ màn hình chỉ biết chắc sau khi cửa sổ đã hiện
     slint::Timer::single_shot(Duration::from_millis(50), || with(|p| p.ui.set_logo(picture((30.0 * p.ui.window().scale_factor()).round() as u32))));
+    #[cfg(target_os = "macos")]
+    if let [_, a, file] = &args[..] { if a == "--check-video" { check_video(file.clone()) } }
+    sys::on_quit(|| with(Player::finish));
     app.run().expect("giao diện lỗi");
-    with(|p| {
-        p.drop_video();
-        if p.queue.get(p.at).is_some_and(|t| t.secs >= LONG && p.pos + 60.0 < t.secs as f32) { let id = p.queue[p.at].id.clone(); p.lib.resume.insert(id, p.pos); }
-        p.save()
-    });
+    with(Player::finish);
 }
 
 /// Vẽ giao diện trong bộ nhớ, không mở cửa sổ nào

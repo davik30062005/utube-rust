@@ -1,0 +1,81 @@
+name: macOS
+
+on:
+  pull_request:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# Đẩy bản mới thì bỏ lần chạy cũ của cùng nhánh
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: Swatinem/rust-cache@v2
+      - name: Chuẩn bị video thử và thư mục ảnh
+        run: |
+          command -v ffmpeg || brew install ffmpeg
+          mkdir -p "$RUNNER_TEMP/shots"
+          ffmpeg -v error -y -f lavfi -i testsrc2=s=640x360:r=30:d=12 -c:v libx264 -bf 2 -g 60 -pix_fmt yuv420p -movflags +frag_keyframe+empty_moov+default_base_moof+dash "$RUNNER_TEMP/t.mp4"
+          echo "SHOTS=$RUNNER_TEMP/shots" >> "$GITHUB_ENV"
+          echo "VIDEO=$RUNNER_TEMP/t.mp4" >> "$GITHUB_ENV"
+      - run: cargo test
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: shots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: warn
+
+  package:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: Swatinem/rust-cache@v2
+      - run: installer/mac.sh
+      - name: Mở thử app
+        run: |
+          "dist/UTube Rust.app/Contents/MacOS/utube-rust" > "$RUNNER_TEMP/app.log" 2>&1 &
+          pid=$!
+          sleep 15
+          screencapture -x "$RUNNER_TEMP/app.png" || echo "::warning::Không chụp được màn hình"
+          cat "$RUNNER_TEMP/app.log"
+          if ! kill -0 "$pid"; then echo "::error::App tự thoát sau khi mở"; exit 1; fi
+          kill "$pid"
+      - name: Phát thử hình
+        run: |
+          command -v ffmpeg || brew install ffmpeg
+          ffmpeg -v error -y -f lavfi -i testsrc2=s=640x360:r=30:d=12 -c:v libx264 -bf 2 -g 60 -pix_fmt yuv420p -movflags +frag_keyframe+empty_moov+default_base_moof+dash "$RUNNER_TEMP/t.mp4"
+          "dist/UTube Rust.app/Contents/MacOS/utube-rust" --check-video "$RUNNER_TEMP/t.mp4" &
+          pid=$!
+          sleep 4; screencapture -x "$RUNNER_TEMP/video1.png" || true
+          sleep 2; screencapture -x "$RUNNER_TEMP/video2.png" || true
+          wait "$pid"
+      # YouTube hay chặn máy của GitHub, nên hỏng bước này không có nghĩa là app hỏng
+      - name: Thử với YouTube
+        continue-on-error: true
+        run: |
+          "dist/UTube Rust.app/Contents/MacOS/utube-rust" --check "lofi"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: smoke
+          path: |
+            ${{ runner.temp }}/*.png
+            ${{ runner.temp }}/app.log
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v6
+        with:
+          name: dmg
+          path: dist/*.dmg
+          if-no-files-found: error
