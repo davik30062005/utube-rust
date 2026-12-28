@@ -1,0 +1,53 @@
+name: Windows
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+# Đẩy bản mới thì bỏ lần chạy cũ của cùng nhánh
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test
+
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release
+      - name: Mở thử app
+        shell: pwsh
+        run: |
+          $p = Start-Process target\release\utube-rust.exe -PassThru
+          Start-Sleep 15
+          if ($p.HasExited) { Write-Output "::error::App tự thoát sau khi mở (mã $($p.ExitCode))"; exit 1 }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $s = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $b = New-Object System.Drawing.Bitmap $s.Width, $s.Height
+          [System.Drawing.Graphics]::FromImage($b).CopyFromScreen($s.Location, [System.Drawing.Point]::Empty, $s.Size)
+          $b.Save("$env:RUNNER_TEMP\app.png")
+          Stop-Process -Id $p.Id
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: windows-smoke
+          path: ${{ runner.temp }}/app.png
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-exe
+          path: target/release/utube-rust.exe
+          if-no-files-found: error

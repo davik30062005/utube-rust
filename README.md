@@ -104,6 +104,16 @@ Tạo gói `.app` và `.dmg` cho cả Intel và Apple Silicon: `installer/mac.sh
 
 Giao diện làm bằng [Slint](https://slint.dev) (Made with Slint). Lấy dữ liệu nhờ [yt-dlp](https://github.com/yt-dlp/yt-dlp) và [Deno](https://deno.com).
 
+[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)
+
+## Đóng góp
+
+Xem [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Giấy phép
+
+Mã nguồn phát hành theo [giấy phép MIT](LICENSE). Các thành phần đi kèm giữ giấy phép riêng: Slint dùng theo giấy phép miễn phí bản quyền của họ (cần giữ huy hiệu "Made with Slint" ở trên), phông biểu tượng `ui/icons.ttf` là MIT của Microsoft.
+
 ## Lưu ý pháp lý
 
 Đây là dự án không chính thức, không liên kết với YouTube hay Google. Việc lấy luồng phát ngoài trình phát của YouTube có thể vi phạm Điều khoản dịch vụ của YouTube. Chỉ dùng cho mục đích cá nhân và tự chịu trách nhiệm khi sử dụng.
