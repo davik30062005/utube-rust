@@ -51,7 +51,7 @@ File exe chưa có chữ ký số nên Windows SmartScreen có thể hiện cả
 
 Cần macOS 11 trở lên, chạy được trên cả máy Intel và Apple Silicon.
 
-1. Vào tab **Actions**, mở lần chạy **macOS** mới nhất thành công, tải file `.dmg` ở phần **Artifacts** (cần đăng nhập GitHub, file tải về là zip nên phải giải nén).
+1. Vào mục **Releases**, tải file `.dmg`.
 2. Mở file `.dmg` rồi kéo **UTube Rust** vào **Applications**.
 3. App chưa được Apple công chứng nên lần mở đầu sẽ bị chặn. Vào **System Settings > Privacy & Security**, bấm **Open Anyway**. Hoặc chạy lệnh:
 
